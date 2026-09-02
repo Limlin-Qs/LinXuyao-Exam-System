@@ -189,7 +189,9 @@ async function startCase(row: any) {
   cur.value = r;
   answers.value = {};
   for (const sq of r.subQuestions) answers.value[sq.index] = '';
-  usedSeconds.value = 0;
+  // 复用未提交记录时，按服务端 startedAt 续算已用时间，避免重进后计时器重置为满额
+  const elapsed = r.startedAt ? Math.round((Date.now() - new Date(r.startedAt).getTime()) / 1000) : 0;
+  usedSeconds.value = Math.max(0, elapsed);
   stage.value = 'work';
 }
 

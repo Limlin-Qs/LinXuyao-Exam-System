@@ -1,8 +1,22 @@
 import { Module, Controller, Get, Post, Body, Param, Query, Injectable, UseGuards, NotFoundException, BadRequestException, ForbiddenException, ParseIntPipe } from '@nestjs/common';
 import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Repository, In, DataSource } from 'typeorm';
+import { IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { PracticeSession, PracticeAnswer, Question, QuestionBank, WrongQuestion, QuestionStat } from './entities';
 import { JwtAuthGuard, CurrentUser, grade, recordOutcome, toArr, toJson } from './common';
+
+const PRACTICE_MODES = ['random', 'sequential', 'wrong', 'recite'];
+const QUESTION_TYPES = ['single', 'multiple', 'judge', 'fill', 'essay'];
+
+// TASK-007: start 接口收敛为 DTO + class-validator（全局 ValidationPipe 已启用）
+export class StartPracticeDto {
+  @IsInt() bankId!: number;
+  @IsOptional() @IsIn(PRACTICE_MODES) mode?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(100) count?: number;
+  @IsOptional() @IsArray() @IsIn(QUESTION_TYPES, { each: true }) types?: string[];
+  // 知识域 = tags[0]；排除引号/反斜杠/百分号，避免与 LIKE 转义歧义
+  @IsOptional() @IsString() @Matches(/^[^"'\\%]{1,50}$/) domain?: string;
+}
 
 @Injectable()
 export class PracticeService {
@@ -16,12 +30,13 @@ export class PracticeService {
     @InjectDataSource() private dataSource: DataSource,
   ) {}
 
-  async start(userId: number, role: string, body: { bankId: number; mode?: string; count?: number; types?: string[] }) {
+  async start(userId: number, role: string, body: { bankId: number; mode?: string; count?: number; types?: string[]; domain?: string }) {
     const bank = await this.banks.findOneBy({ id: body.bankId });
     if (!bank) throw new NotFoundException('题库不存在');
     if (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== userId) throw new ForbiddenException('无权使用此题库');
     const mode = body.mode || 'random';
     const types = Array.isArray(body.types) && body.types.length ? body.types : null;
+    const domain = body.domain && body.domain.trim() ? body.domain.trim() : null;
     let rows: Question[];
     if (mode === 'wrong') {
       const wrongs = await this.wrong.find({ where: { userId, bankId: body.bankId, mastered: 0 } });
@@ -32,14 +47,16 @@ export class PracticeService {
       if (types) qb.andWhere('q.type IN (:...types)', { types });
       rows = await qb.getMany();
     }
-    if (!rows.length) throw new BadRequestException('该题库暂无可用题目');
+    // TASK-007: 知识域筛选（tags[0] 精确匹配，口径与 /stats/domains 一致）
+    if (domain) rows = rows.filter(q => (toArr(q.tags)[0] || '未标注') === domain);
+    if (!rows.length) throw new BadRequestException(domain ? `该题库知识域「${domain}」暂无可用题目` : '该题库暂无可用题目');
     if (mode === 'random') rows = rows.sort(() => Math.random() - 0.5);
     else rows.sort((a, b) => a.id - b.id);
     const count = Math.min(Number(body.count || 20), rows.length);
     const picked = rows.slice(0, count);
     // TASK-003: 存题目快照（含答案），确保提交时校验范围且评分不受后续修改影响
     const snapshot = picked.map(q => ({ id: q.id, type: q.type, content: q.content, answer: q.answer, analysis: q.analysis, bankId: q.bankId, options: toArr(q.optionsJson) }));
-    const session = await this.sessions.save(this.sessions.create({ userId, bankId: body.bankId, mode, startedAt: new Date(), totalCount: picked.length, settings: JSON.stringify({ types: types || [], questions: snapshot }) }));
+    const session = await this.sessions.save(this.sessions.create({ userId, bankId: body.bankId, mode, startedAt: new Date(), totalCount: picked.length, settings: JSON.stringify({ types: types || [], domain, questions: snapshot }) }));
     const questions = picked.map(q => ({ id: q.id, type: q.type, content: q.content, options: toArr(q.optionsJson), difficulty: q.difficulty, tags: toArr(q.tags), ...(mode === 'recite' ? { answer: q.answer, analysis: q.analysis } : {}) }));
     return { session: { id: session.id, mode, bankId: body.bankId, bankName: bank.name, totalCount: picked.length }, questions };
   }
@@ -122,7 +139,7 @@ export class PracticeService {
 @Controller('practice')
 export class PracticeController {
   constructor(private svc: PracticeService) {}
-  @Post('start') start(@CurrentUser() u: any, @Body() b: any) { return this.svc.start(u.id, u.role, b); }
+  @Post('start') start(@CurrentUser() u: any, @Body() b: StartPracticeDto) { return this.svc.start(u.id, u.role, b); }
   @Post('submit') submit(@CurrentUser() u: any, @Body() b: any) { return this.svc.submit(u.id, b); }
   @Get('history') history(@CurrentUser() u: any) { return this.svc.history(u.id); }
   @Get('sessions/:id') detail(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.sessionDetail(u.id, id); }

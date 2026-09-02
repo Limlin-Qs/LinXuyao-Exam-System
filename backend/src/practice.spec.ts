@@ -148,4 +148,57 @@ describe('PracticeService', () => {
       ).rejects.toThrow('该练习已交卷');
     });
   });
+
+  describe('TASK-007: 按知识域筛选', () => {
+    let dbank: number;
+    const dq: Record<string, number> = {};
+
+    beforeAll(async () => {
+      dbank = (await ds.getRepository(QuestionBank).save({ name: 'domain-bank', subject: 'test', visibility: 'shared', ownerId: userId, tags: '[]' })).id;
+      const single = (content: string, tags: string) =>
+        ({ bankId: dbank, type: 'single', content, optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags, source: 'manual', aiGenerated: 0 });
+      const rows = await ds.getRepository(Question).save([
+        single('d1', '["域X"]'),
+        { bankId: dbank, type: 'judge', content: 'd2', answer: '正确', difficulty: 3, tags: '["域X"]', source: 'manual', aiGenerated: 0 },
+        single('d3', '["域Y"]'),
+        single('d4', '[]'),
+      ]);
+      ['d1', 'd2', 'd3', 'd4'].forEach((k, i) => { dq[k] = rows[i].id; });
+      // 错题：d1（域X）与 d3（域Y）各一条未掌握记录
+      await ds.getRepository(WrongQuestion).save([
+        { userId, questionId: dq.d1, bankId: dbank, wrongCount: 1, mastered: 0 },
+        { userId, questionId: dq.d3, bankId: dbank, wrongCount: 1, mastered: 0 },
+      ]);
+    });
+
+    test('start() domain 只返回 tags[0] 匹配的题目', async () => {
+      const res = await service.start(userId, 'admin', { bankId: dbank, mode: 'sequential', count: 10, domain: '域X' });
+      expect(res.questions).toHaveLength(2);
+      expect(res.questions.every((q: any) => q.tags[0] === '域X')).toBe(true);
+    });
+
+    test('start() domain=未标注 命中无标签题目（与 /stats/domains 口径一致）', async () => {
+      const res = await service.start(userId, 'admin', { bankId: dbank, mode: 'sequential', count: 10, domain: '未标注' });
+      expect(res.questions).toHaveLength(1);
+      expect(res.questions[0].tags).toEqual([]);
+    });
+
+    test('start() 无匹配知识域时给出明确错误', async () => {
+      await expect(
+        service.start(userId, 'admin', { bankId: dbank, mode: 'random', count: 5, domain: '不存在域' }),
+      ).rejects.toThrow('暂无可用题目');
+    });
+
+    test('start() 错题模式下 domain 同样生效', async () => {
+      const res = await service.start(userId, 'admin', { bankId: dbank, mode: 'wrong', count: 10, domain: '域X' });
+      expect(res.questions).toHaveLength(1);
+      expect(res.questions[0].id).toBe(dq.d1);
+    });
+
+    test('start() settings 记录 domain 供回溯', async () => {
+      const res = await service.start(userId, 'admin', { bankId: dbank, mode: 'random', count: 1, domain: '域X' });
+      const session = await ds.getRepository(PracticeSession).findOneBy({ id: res.session.id });
+      expect(JSON.parse(session!.settings).domain).toBe('域X');
+    });
+  });
 });

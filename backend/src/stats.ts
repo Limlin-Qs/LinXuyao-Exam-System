@@ -1,9 +1,12 @@
 import { Module, Controller, Get, Param, Injectable, UseGuards, ParseIntPipe, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { QuestionBank, Question, PracticeSession, WrongQuestion, ExamRecord, QuestionStat } from './entities';
-import { JwtAuthGuard, CurrentUser, toArr, toJson } from './common';
+import { Repository, In } from 'typeorm';
+import { QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat } from './entities';
+import { JwtAuthGuard, CurrentUser, grade, toArr, toJson } from './common';
+
+// TASK-007 知识域口径：domain = tags[0]（导入题库的约定首标签），无标签归入“未标注”
+const UNTAGGED = '未标注';
 
 @Injectable()
 export class StatsService {
@@ -11,6 +14,7 @@ export class StatsService {
     @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
     @InjectRepository(Question) private questions: Repository<Question>,
     @InjectRepository(PracticeSession) private sessions: Repository<PracticeSession>,
+    @InjectRepository(PracticeAnswer) private answers: Repository<PracticeAnswer>,
     @InjectRepository(WrongQuestion) private wrong: Repository<WrongQuestion>,
     @InjectRepository(ExamRecord) private records: Repository<ExamRecord>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
@@ -69,6 +73,108 @@ export class StatsService {
       hotQuestions: hot,
     };
   }
+
+  // TASK-007: 按知识域聚合个人学习数据。掌握度 = 该用户判分作答的正确率（练习 + 已交考试重算）；
+  // 交互热度 = question_stats.heatScore 汇总（站内全体交互），两者口径分开命名。
+  async domains(userId: number) {
+    const [questions, statRows, wrongRows, sessions, records] = await Promise.all([
+      this.questions.find(),
+      this.stats.find(),
+      this.wrong.findBy({ userId }),
+      this.sessions.findBy({ userId }),
+      this.records.findBy({ userId }),
+    ]);
+
+    const domainOf = new Map<number, string>();
+    questions.forEach(q => domainOf.set(q.id, toArr(q.tags)[0] || UNTAGGED));
+
+    // 该用户全部作答事件：练习（PracticeAnswer 已判分）+ 考试（快照按交卷同口径重算，旧快照无答案时回退实时题目）
+    const events: { questionId: number; ok: boolean | null; at: Date }[] = [];
+    if (sessions.length) {
+      const answers = await this.answers.findBy({ sessionId: In(sessions.map(s => s.id)) });
+      answers.forEach(a => events.push({ questionId: a.questionId, ok: a.isCorrect == null ? null : a.isCorrect === 1, at: new Date(a.answeredAt) }));
+    }
+    const liveQ = new Map(questions.map(q => [q.id, q]));
+    for (const rec of records) {
+      if (!rec.submittedAt) continue;
+      const snap = toJson(rec.snapshotJson, []) as any[];
+      const amap = toJson(rec.answersJson, {}) as Record<string, string>;
+      for (const s of snap) {
+        const ok = grade({ ...s, answer: s.answer ?? liveQ.get(s.questionId)?.answer } as any, amap[s.questionId] ?? '');
+        events.push({ questionId: s.questionId, ok, at: new Date(rec.submittedAt) });
+      }
+    }
+
+    const heatOf = new Map<number, number>();
+    statRows.forEach(s => heatOf.set(s.questionId, s.heatScore));
+    const now = new Date();
+    const aggs = new Map<string, { domain: string; totalQuestions: number; answeredIds: Set<number>; attempts: number; graded: number; correct: number; wrongTotal: number; wrongOpen: number; relapse: number; due: number; heat: number }>();
+    const aggOf = (d: string) => {
+      let a = aggs.get(d);
+      if (!a) { a = { domain: d, totalQuestions: 0, answeredIds: new Set(), attempts: 0, graded: 0, correct: 0, wrongTotal: 0, wrongOpen: 0, relapse: 0, due: 0, heat: 0 }; aggs.set(d, a); }
+      return a;
+    };
+    questions.forEach(q => { const a = aggOf(domainOf.get(q.id)!); a.totalQuestions++; a.heat += heatOf.get(q.id) || 0; });
+    // 复发口径：同一题累计答错 ≥2 次（wrongCount≥2）；到期：未掌握且 dueAt≤now
+    events.forEach(e => {
+      const d = domainOf.get(e.questionId);
+      if (!d) return; // 题目已删除：不进域统计，但仍计入趋势
+      const a = aggOf(d);
+      a.attempts++; a.answeredIds.add(e.questionId);
+      if (e.ok != null) { a.graded++; if (e.ok) a.correct++; }
+    });
+    wrongRows.forEach(w => {
+      const d = domainOf.get(w.questionId);
+      if (!d) return;
+      const a = aggOf(d);
+      a.wrongTotal++;
+      if (w.mastered === 0) a.wrongOpen++;
+      if (w.wrongCount >= 2) a.relapse++;
+      if (w.mastered === 0 && w.dueAt && new Date(w.dueAt) <= now) a.due++;
+    });
+
+    const domains = [...aggs.values()].map(a => ({
+      domain: a.domain,
+      totalQuestions: a.totalQuestions,
+      answeredQuestions: a.answeredIds.size,
+      coverage: a.totalQuestions ? Math.round((a.answeredIds.size / a.totalQuestions) * 100) : 0,
+      attempts: a.attempts,
+      graded: a.graded,
+      correctRate: a.graded ? Math.round((a.correct / a.graded) * 100) : null,
+      wrongTotal: a.wrongTotal,
+      wrongOpen: a.wrongOpen,
+      relapseCount: a.relapse,
+      relapseRate: a.wrongTotal ? Math.round((a.relapse / a.wrongTotal) * 100) : null,
+      dueCount: a.due,
+      heat: a.heat,
+    }));
+    // 薄弱优先：有判分样本的按正确率升序（同率按样本量降序），无样本的按题目量排在后面
+    domains.sort((x, y) => {
+      if ((x.correctRate == null) !== (y.correctRate == null)) return x.correctRate == null ? 1 : -1;
+      if (x.correctRate == null) return y.totalQuestions - x.totalQuestions;
+      if (x.correctRate !== y.correctRate) return x.correctRate - y.correctRate;
+      return y.attempts - x.attempts;
+    });
+
+    // 近 7 天趋势（服务器本地日期）与累计口径，样本量随行返回
+    const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const trendMap = new Map<string, { answered: number; graded: number; correct: number }>();
+    for (let i = 6; i >= 0; i--) { const d = new Date(now); d.setDate(d.getDate() - i); trendMap.set(dayKey(d), { answered: 0, graded: 0, correct: 0 }); }
+    let totA = 0, totG = 0, totC = 0;
+    events.forEach(e => {
+      totA++;
+      if (e.ok != null) { totG++; if (e.ok) totC++; }
+      const t = trendMap.get(dayKey(e.at));
+      if (t) { t.answered++; if (e.ok != null) { t.graded++; if (e.ok) t.correct++; } }
+    });
+    const trend = [...trendMap.entries()].map(([k, v]) => ({ date: k.slice(5).replace('-', '/'), answered: v.answered, graded: v.graded, correct: v.correct, rate: v.graded ? Math.round((v.correct / v.graded) * 100) : null }));
+
+    return {
+      domains,
+      trend,
+      totals: { attempts: totA, graded: totG, correct: totC, correctRate: totG ? Math.round((totC / totG) * 1000) / 10 : null },
+    };
+  }
 }
 
 @UseGuards(JwtAuthGuard)
@@ -76,11 +182,12 @@ export class StatsService {
 export class StatsController {
   constructor(private svc: StatsService) {}
   @Get('dashboard') dashboard(@CurrentUser() u: any) { return this.svc.dashboard(u.id); }
+  @Get('domains') domains(@CurrentUser() u: any) { return this.svc.domains(u.id); }
   @Get('bank/:bankId') bank(@CurrentUser() u: any, @Param('bankId', ParseIntPipe) bankId: number) { return this.svc.bankDetail(bankId, u.id, u.role); }
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, WrongQuestion, ExamRecord, QuestionStat])],
+  imports: [TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat])],
   controllers: [StatsController],
   providers: [StatsService],
 })

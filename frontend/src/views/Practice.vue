@@ -27,6 +27,12 @@
           </el-checkbox-group>
           <div class="text-muted">不选表示全部题型</div>
         </el-form-item>
+        <el-form-item label="知识域">
+          <el-select v-model="cfg.domain" style="width:100%" clearable filterable placeholder="全部知识域（不筛选）">
+            <el-option v-for="dm in domains" :key="dm.domain" :label="`${dm.domain}（${dm.totalQuestions} 题）`" :value="dm.domain" />
+          </el-select>
+          <div class="text-muted" v-if="cfg.domain">按题目首个标签筛选；若提示无可用题目，请确认所选题库包含该知识域</div>
+        </el-form-item>
         <el-form-item label="题数">
           <el-slider v-model="cfg.count" :min="5" :max="50" show-input />
         </el-form-item>
@@ -37,7 +43,7 @@
     <!-- 答题 -->
     <QuestionPlayer
       v-else-if="stage === 'play'"
-      :questions="questions" mode="practice" :title="`${bankName} · ${modeName(cfg.mode)}`"
+      :questions="questions" mode="practice" :title="`${bankName}${cfg.domain ? ' · ' + cfg.domain : ''} · ${modeName(cfg.mode)}`"
       :recite-mode="cfg.mode === 'recite'" @submit="submit" @exit="stage = 'config'" />
 
     <!-- 结果 -->
@@ -75,12 +81,15 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import api from '../api';
 import QuestionPlayer from './QuestionPlayer.vue';
 
+const route = useRoute();
 const banks = ref<any[]>([]);
-const cfg = reactive<any>({ bankId: null, mode: 'random', count: 20, types: [] });
+const domains = ref<any[]>([]);
+const cfg = reactive<any>({ bankId: null, mode: 'random', count: 20, types: [], domain: null });
 const stage = ref('config');
 const loading = ref(false);
 const questions = ref<any[]>([]);
@@ -97,7 +106,10 @@ async function start() {
   if (!cfg.bankId) return ElMessage.warning('请选择题库');
   loading.value = true;
   try {
-    const res = await api.post('/practice/start', { bankId: cfg.bankId, mode: cfg.mode, count: cfg.count, types: cfg.types });
+    const res = await api.post('/practice/start', {
+      bankId: cfg.bankId, mode: cfg.mode, count: cfg.count, types: cfg.types,
+      ...(cfg.domain ? { domain: cfg.domain } : {}),
+    });
     questions.value = res.questions;
     bankName.value = res.session.bankName;
     sessionId.value = res.session.id;
@@ -117,7 +129,15 @@ async function aiExplain(it: any) {
     aiText.value = res.explanation;
   } catch { aiDlg.value = false; }
 }
-onMounted(async () => { banks.value = await api.get('/banks'); });
+onMounted(async () => {
+  banks.value = await api.get('/banks');
+  try { domains.value = (await api.get('/stats/domains')).domains || []; } catch { domains.value = []; }
+  // 从仪表盘“练此域”跳转而来时预填知识域
+  if (typeof route.query.domain === 'string' && route.query.domain) {
+    cfg.domain = route.query.domain;
+    ElMessage.info(`已按知识域「${route.query.domain}」预填，请选择题库后开始`);
+  }
+});
 </script>
 
 <style scoped>

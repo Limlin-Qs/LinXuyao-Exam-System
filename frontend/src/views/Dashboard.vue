@@ -36,6 +36,83 @@
       </div>
     </div>
 
+    <!-- TASK-007: 知识域掌握度（薄弱优先，可直接进入练习/复习） -->
+    <div class="card" style="margin-bottom:14px">
+      <div class="between mb">
+        <b>知识域掌握度（薄弱在前）</b>
+        <span class="text-muted" style="font-size:12px">掌握度 = 你个人的判分正确率；交互热度 = 站内答题热度，两者口径不同</span>
+      </div>
+      <el-table :data="d.domains" empty-text="暂无作答数据，先去练几题或参加一次考试吧">
+        <el-table-column prop="domain" label="知识域" min-width="130">
+          <template #default="{ row }">
+            <el-tag v-if="row.correctRate != null && row.correctRate < 60" type="danger" size="small" effect="plain">薄弱</el-tag>
+            {{ row.domain }}
+          </template>
+        </el-table-column>
+        <el-table-column label="掌握度（正确率）" min-width="190">
+          <template #default="{ row }">
+            <div class="flex gap" style="align-items:center;gap:8px">
+              <div class="bar-track"><div class="bar" :style="{ width: (row.correctRate ?? 0) + '%', background: rateColor(row.correctRate) }"></div></div>
+              <span style="width:44px">{{ row.correctRate == null ? '—' : row.correctRate + '%' }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="样本量" width="110">
+          <template #default="{ row }">
+            <span class="text-muted">{{ row.attempts }} 次 · {{ row.graded }} 判分</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="覆盖率" width="80">
+          <template #default="{ row }">
+            <span :title="`已练 ${row.answeredQuestions} / ${row.totalQuestions} 题`">{{ row.coverage }}%</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="错题（未掌握）" width="130">
+          <template #default="{ row }">
+            {{ row.wrongOpen }}<span class="text-muted"> / 共{{ row.wrongTotal }}</span>
+            <el-tag v-if="row.relapseCount > 0" type="danger" size="small" style="margin-left:6px">复发{{ row.relapseCount }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="到期复习" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.dueCount > 0" type="warning" size="small">{{ row.dueCount }} 题到期</el-tag>
+            <span v-else class="text-muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="heat" label="交互热度" width="90" sortable>
+          <template #default="{ row }">
+            <span :title="row.heat > 0 ? '站内全体交互热度汇总' : '暂无交互'">{{ row.heat || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="180" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" @click="$router.push({ path: '/practice', query: { domain: row.domain } })">练此域</el-button>
+            <el-button size="small" type="success" plain :disabled="row.dueCount === 0" @click="$router.push('/review')">去复习</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <!-- TASK-007: 近 7 天趋势 + 累计（样本量同时可见） -->
+    <div class="card" style="margin-bottom:14px">
+      <div class="between mb">
+        <b>近 7 天作答趋势</b>
+        <span class="text-muted" style="font-size:12px" v-if="d.totals">
+          累计作答 {{ d.totals.attempts }} 题 · 正确率 {{ d.totals.correctRate == null ? '—' : d.totals.correctRate + '%' }}（判分样本 {{ d.totals.graded }}，含待判题）
+        </span>
+      </div>
+      <div class="flex trend-row">
+        <div v-for="t in d.trend" :key="t.date" class="trend-col">
+          <div class="trend-val">{{ t.rate == null ? '—' : t.rate + '%' }}</div>
+          <div class="trend-bars">
+            <div class="trend-bar" :style="{ height: (t.rate == null ? 0 : Math.max(3, t.rate * 0.7)) + 'px', background: rateColor(t.rate) }"></div>
+          </div>
+          <div class="trend-n" :title="`判分 ${t.graded} 题`">{{ t.answered }} 题</div>
+          <div class="trend-date">{{ t.date }}</div>
+        </div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="mb"><b>最近练习</b></div>
       <el-table :data="s.recent" empty-text="还没有练习记录，去题库练几道吧！">
@@ -59,7 +136,24 @@ import { onMounted, reactive } from 'vue';
 import api from '../api';
 
 const s = reactive({ practiceSessions: 0, correctRate: 0, dueCount: 0, avgExamScore: 0, banks: 0, questions: 0, masteredCount: 0, recent: [] as any[] });
+const d = reactive({ domains: [] as any[], trend: [] as any[], totals: null as any });
 const modeName = (m: string) => ({ random: '随机练习', sequential: '顺序练习', recite: '背题模式', wrong: '错题练习' }[m] || m);
+const rateColor = (r: number | null) => (r == null ? '#c0c4cc' : r < 60 ? '#f56c6c' : r < 80 ? '#e6a23c' : '#67c23a');
 
-onMounted(async () => Object.assign(s, await api.get('/stats/dashboard')));
+onMounted(async () => {
+  Object.assign(s, await api.get('/stats/dashboard'));
+  try { Object.assign(d, await api.get('/stats/domains')); } catch { /* 知识域统计失败不阻塞仪表盘 */ }
+});
 </script>
+
+<style scoped>
+.bar-track { flex: 1; height: 8px; border-radius: 4px; background: #f0f2f5; overflow: hidden; }
+.bar { height: 100%; border-radius: 4px; transition: width 0.3s; }
+.trend-row { gap: 10px; align-items: flex-end; }
+.trend-col { flex: 1; text-align: center; min-width: 0; }
+.trend-val { font-size: 12px; color: #606266; height: 18px; }
+.trend-bars { height: 72px; display: flex; align-items: flex-end; justify-content: center; }
+.trend-bar { width: 55%; max-width: 34px; border-radius: 3px 3px 0 0; transition: height 0.3s; }
+.trend-n { font-size: 12px; color: #909399; }
+.trend-date { font-size: 12px; color: #c0c4cc; }
+</style>

@@ -9,6 +9,7 @@
     "start": "node dist/main.js",
     "seed": "ts-node src/seed.ts",
     "migrate": "ts-node src/migrate-assets.ts",
+    "backup": "ts-node src/backup.ts",
     "generate-baseline": "ts-node src/generate-baseline.ts",
     "test": "jest",
     "test:watch": "jest --watch"

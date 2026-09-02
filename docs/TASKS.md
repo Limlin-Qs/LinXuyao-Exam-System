@@ -377,16 +377,31 @@ backlog → ready → in_progress → review → verified → done
 
 ### TASK-015：学习数据备份与恢复
 
-- 状态：`backlog`
+- 状态：`verified`
 - 优先级：P1
-- 目标版本：v0.4
+- 目标版本：v0.4（按用户优先级提前至 2026-09-03 实现）
+
+#### 使用方法
+
+```powershell
+Set-Location backend
+npm run backup                            # 备份到 data/backups/（自动脱敏 AI Key + 生成清单）
+npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/数据量
+```
 
 #### 验收条件
 
-- [ ] 可以备份 SQLite 数据、导入资料和论文素材。
-- [ ] 备份不包含明文 AI Key。
-- [ ] 在独立临时目录完成一次恢复演练。
-- [ ] 恢复后抽查题目、错题、复习日志和论文记录。
+- [x] 可以备份 SQLite 数据、导入资料和论文素材。（`backend/src/backup.ts`：SQLite 在线备份 API，后端运行中可安全执行；导入资料存于 kb_documents/kb_chunks，随库备份；论文记录功能属 TASK-013 未建，落地后需补一次含论文记录的备份）
+- [x] 备份不包含明文 AI Key。（备份副本中 `ai_configs.apiKey` 强制置空；并反向验证：向副本注入 Key 后 `--check` 判 FAIL；.env 真实 Key 字节扫描未命中）
+- [x] 在独立临时目录完成一次恢复演练。（系统临时目录 + 备份文件启动独立后端实例，端口 3100，未触碰真实库）
+- [x] 恢复后抽查题目、错题、复习日志和论文记录。（API 抽查：题库 3、题库 4 题目 100、admin 错题 24/考试记录 1、demo 错题 11/记录 2，与源库逐账号对账完全一致；review_logs 1 条直查可见；论文记录见上注）
+
+#### 验证记录（2026-09-03，agent 执行）
+
+- 首次备份 `exam-backup-20260903-003934.sqlite`：完整性 ok，脱敏 1 个表内 Key，清单含 17 张表行数。
+- 反证测试：篡改副本注入 Key → `--check` FAIL（完整性 ok ｜ 表内明文 Key: 1）。
+- 恢复演练：备份启动的后端实例登录正常，两账号错题/考试记录与线上源库完全一致，复习日志存在。
+- 回归：后端 build + 23 个 Jest 测试通过。
 
 ## 7. v0.5 冲刺封版任务
 

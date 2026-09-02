@@ -1,0 +1,34 @@
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; padding: 0; }
+body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; background: #f5f7fa; color: #303133; }
+
+.page { padding: 18px; }
+.card { background: #fff; border-radius: 10px; padding: 18px; box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08); }
+.card + .card { margin-top: 14px; }
+.mt { margin-top: 14px; }
+.mb { margin-bottom: 14px; }
+.flex { display: flex; align-items: center; }
+.between { display: flex; align-items: center; justify-content: space-between; }
+.gap { gap: 10px; }
+.text-muted { color: #909399; font-size: 13px; }
+.q-content { line-height: 1.7; font-size: 15px; white-space: pre-wrap; }
+.option-line { padding: 8px 12px; border: 1px solid #e4e7ed; border-radius: 8px; margin-top: 8px; cursor: pointer; transition: all .15s; }
+.option-line:hover { border-color: #409eff; background: #ecf5ff; }
+.option-line.sel { border-color: #409eff; background: #ecf5ff; color: #409eff; font-weight: 600; }
+.option-line.sel-wrong { border-color: #f56c6c; background: #fef0f0; color: #f56c6c; }
+.option-line.sel-right { border-color: #67c23a; background: #f0f9eb; color: #67c23a; }
+
+.tag-tip { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; background: #ecf5ff; color: #409eff; margin-right: 6px; margin-top: 4px; }
+
+/* 仪表盘指标卡 */
+.stat-card { border-radius: 12px; padding: 18px 20px; color: #fff; position: relative; overflow: hidden; }
+.stat-card .num { font-size: 30px; font-weight: 700; margin-top: 6px; }
+.stat-card .label { font-size: 13px; opacity: .9; }
+.stat-card .icon { position: absolute; right: 14px; bottom: 10px; font-size: 46px; opacity: .25; }
+
+/* 侧边栏 */
+.aside { width: 216px; background: linear-gradient(180deg, #1f2d3d, #223a5e); color: #c0ccda; height: 100%; overflow-y: auto; }
+.aside .logo { padding: 20px 18px; color: #fff; font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.aside .menu-item { padding: 12px 20px; cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: 14px; transition: all .15s; }
+.aside .menu-item:hover { color: #fff; background: rgba(255,255,255,.08); }
+.aside .menu-item.active { color: #fff; background: #409eff; border-radius: 8px; margin: 0 8px; padding-left: 14px; }

@@ -1,0 +1,176 @@
+import { createParamDecorator, ExecutionContext, Injectable, CanActivate, SetMetadata, UnauthorizedException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { AuthGuard } from '@nestjs/passport';
+import { PassportStrategy } from '@nestjs/passport';
+import { ExtractJwt, Strategy } from 'passport-jwt';
+import { ConfigService } from '@nestjs/config';
+import { EntityManager } from 'typeorm';
+import { Question, WrongQuestion, QuestionStat } from './entities';
+
+/* ---------- 当前登录用户 ---------- */
+export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionContext) => {
+  const req = ctx.switchToHttp().getRequest();
+  return req.user;
+});
+
+/* ---------- JWT 登录守卫 ---------- */
+@Injectable()
+export class JwtAuthGuard extends AuthGuard('jwt') {}
+
+/* ---------- 角色守卫 ---------- */
+export const Roles = (...roles: string[]) => SetMetadata('roles', roles);
+@Injectable()
+export class RolesGuard implements CanActivate {
+  constructor(private reflector: Reflector) {}
+  canActivate(ctx: ExecutionContext): boolean {
+    const roles = this.reflector.get<string[]>('roles', ctx.getHandler());
+    if (!roles || roles.length === 0) return true;
+    const { user } = ctx.switchToHttp().getRequest();
+    return !!user && roles.includes(user.role);
+  }
+}
+
+/* ---------- JWT 策略 ---------- */
+@Injectable()
+export class JwtStrategy extends PassportStrategy(Strategy) {
+  constructor(cfg: ConfigService) {
+    super({
+      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      ignoreExpiration: false,
+      secretOrKey: cfg.get('JWT_SECRET', 'linxunyao-dev-secret-please-change'),
+    });
+  }
+  async validate(payload: any) {
+    if (!payload || !payload.sub) throw new UnauthorizedException();
+    return { id: payload.sub, username: payload.username, role: payload.role };
+  }
+}
+
+/* ---------- 工具 ---------- */
+export const toArr = (s: any): any[] => {
+  try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+};
+export const toJson = (s: any, def: any) => {
+  try {
+    const v = JSON.parse(s ?? 'null');
+    return v ?? def;
+  } catch { return def; }
+};
+export const norm = (s: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** 客观题自动判分；简答返回 null（需人工/AI 判分） */
+export function grade(question: Question, userAnswer: string): boolean | null {
+  if (userAnswer == null || String(userAnswer).trim() === '') return question.type === 'essay' ? null : false;
+  const ua = String(userAnswer);
+  switch (question.type) {
+    case 'single':
+    case 'judge':
+      return norm(ua) === norm(question.answer);
+    case 'multiple': {
+      const a = norm(ua).split(',').filter(Boolean).sort().join(',');
+      const b = norm(question.answer).split(',').filter(Boolean).sort().join(',');
+      return a === b;
+    }
+    case 'fill': {
+      const slots = String(question.answer).split('|').map(norm);
+      const given = ua.split('|').map(norm);
+      return slots.length === given.length && slots.every((s, i) => given[i] === s);
+    }
+    case 'essay':
+      return null;
+    default:
+      return false;
+  }
+}
+
+/* ---------- 间隔重复（SM-2 简化版） ---------- */
+const INTERVALS = [1, 2, 4, 7, 15, 30, 60];
+export function nextIntervalDays(reviewCount: number, rating: number): number {
+  const base = INTERVALS[Math.min(reviewCount, INTERVALS.length - 1)] || 30;
+  if (rating >= 4) return base * 2;
+  if (rating === 3) return base;
+  return 1; // 评分为 0-2 视为没掌握，明天再看
+}
+export function dueDate(days: number): Date {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+/** 计算热度：按天加权（近期命中权重高），用于押题排序 */
+export function calcHeat(daily: Record<string, number>): number {
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  let heat = 0;
+  for (const [day, count] of Object.entries(daily || {})) {
+    const age = Math.floor((now.getTime() - new Date(day).getTime()) / 86400000);
+    if (age >= 0) heat += count * Math.pow(0.85, age);
+  }
+  return Math.min(100, Math.round(heat * 8));
+}
+
+/**
+ * 答题结果统一落库（须在调用方的事务内执行）：
+ * 1) 更新 question_stats（总作答/正确数/按日频次/热度）——押题数据源
+ * 2) 答错进入错题本；掌握状态重置（updateWrong=false 时跳过，用于复习流程自有 SM-2 调度）
+ */
+export async function recordOutcome(
+  manager: EntityManager,
+  userId: number,
+  bankId: number,
+  question: Question,
+  isCorrect: boolean | null,
+  updateWrong: boolean = true,
+) {
+  const today = new Date().toISOString().slice(0, 10);
+  const statRepo = manager.getRepository(QuestionStat);
+  let st = await statRepo.findOneBy({ questionId: question.id });
+  if (!st) st = statRepo.create({ questionId: question.id, bankId });
+  st.totalAttempts = (st.totalAttempts || 0) + 1;
+  if (isCorrect === true) st.correctCount = (st.correctCount || 0) + 1;
+  const daily = toJson(st.dailyJson, {});
+  daily[today] = (daily[today] || 0) + 1;
+  st.dailyJson = JSON.stringify(daily);
+  st.heatScore = calcHeat(daily);
+  await statRepo.save(st);
+
+  if (updateWrong && isCorrect === false) {
+    const wrongRepo = manager.getRepository(WrongQuestion);
+    let w = await wrongRepo.findOneBy({ userId, questionId: question.id });
+    if (!w) w = wrongRepo.create({ userId, questionId: question.id, bankId, firstWrongAt: new Date(), wrongCount: 0, reviewCount: 0, lapses: 0 });
+    w.wrongCount = (w.wrongCount || 0) + 1;
+    w.mastered = 0;
+    w.lastReviewAt = new Date();
+    w.dueAt = new Date(); // 新错题立即进入复习队列
+    await wrongRepo.save(w);
+  }
+}
+
+/* ---------- AI 统一适配器（OpenAI 兼容协议） ---------- */
+export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string; }
+
+export class AIClient {
+  constructor(private opts: { baseUrl: string; apiKey?: string; model: string }) {}
+
+  private endpoint() { return this.opts.baseUrl.replace(/\/+$/, '') + '/chat/completions'; }
+
+  async chat(messages: ChatMsg[], opts: { temperature?: number; maxTokens?: number; json?: boolean } = {}): Promise<string> {
+    const body: any = { model: this.opts.model, messages, temperature: opts.temperature ?? 0.7, max_tokens: opts.maxTokens ?? 2048 };
+    if (opts.json) body.response_format = { type: 'json_object' };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (this.opts.apiKey) headers.Authorization = `Bearer ${this.opts.apiKey}`;
+    const res = await fetch(this.endpoint(), { method: 'POST', headers, body: JSON.stringify(body) });
+    if (!res.ok) {
+      const t = await res.text();
+      throw new Error(`AI 调用失败 HTTP ${res.status}: ${t.slice(0, 300)}`);
+    }
+    const data = await res.json();
+    return data?.choices?.[0]?.message?.content ?? '';
+  }
+
+  async chatJSON(messages: ChatMsg[], opts: { temperature?: number; maxTokens?: number } = {}): Promise<any> {
+    const text = await this.chat(messages, { ...opts, json: true });
+    try { return JSON.parse(text); } catch { throw new Error('AI 未返回合法 JSON：' + text.slice(0, 300)); }
+  }
+}

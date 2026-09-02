@@ -1,0 +1,268 @@
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, Index } from 'typeorm';
+
+/* ============ 用户 ============ */
+@Entity('users')
+export class User {
+  @PrimaryGeneratedColumn() id: number;
+  @Index({ unique: true }) @Column() username: string;
+  @Column({ select: false }) password: string;
+  @Column({ default: '' }) nickname: string;
+  @Column({ default: 'user' }) role: string; // admin | user
+  @Column({ default: 1 }) status: number;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+/* ============ 题库 / 题目 / 题目热度统计 ============ */
+@Entity('question_banks')
+export class QuestionBank {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() name: string;
+  @Column({ default: '' }) subject: string;
+  @Column({ type: 'text', default: '' }) description: string;
+  @Column({ default: 'private' }) visibility: string; // private | shared
+  @Column({ nullable: true }) ownerId: number;
+  @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组
+  @Column({ default: 0 }) questionCount: number;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+export const QuestionType = { SINGLE: 'single', MULTIPLE: 'multiple', JUDGE: 'judge', FILL: 'fill', ESSAY: 'essay' } as const;
+
+@Entity('questions')
+export class Question {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() bankId: number;
+  @Column({ default: QuestionType.SINGLE }) type: string;
+  @Column({ type: 'text' }) content: string;
+  // JSON 数组: [{key:'A', text:'...'}]（选择题专用）
+  @Column({ type: 'text', nullable: true }) optionsJson: string;
+  // 单选/判断: 'A' / '正确'；多选: 'A,B,C'；填空多空用 '|' 分隔；简答为参考要点
+  @Column({ type: 'text' }) answer: string;
+  @Column({ type: 'text', nullable: true }) analysis: string;
+  @Column({ default: 3 }) difficulty: number; // 1-5
+  @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组
+  @Column({ default: 'manual' }) source: string; // manual | import | ai
+  @Column({ default: 0 }) aiGenerated: number; // 0/1
+  // TASK-006：AI 生成题人工确认时间（非空 = 已确认，可进正式卷；aiGenerated 标识保留不变）
+  @Column({ type: 'datetime', nullable: true }) verifiedAt: Date;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+/** 题目热度统计 —— 远期"AI 预测押题"的核心数据源 */
+@Entity('question_stats')
+export class QuestionStat {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() questionId: number;
+  @Index() @Column() bankId: number;
+  @Column({ default: 0 }) totalAttempts: number;
+  @Column({ default: 0 }) correctCount: number;
+  // 按日命中频次: {"2026-08-01":3,"2026-08-02":5,...}
+  @Column({ type: 'text', default: '{}' }) dailyJson: string;
+  @Column({ default: 0 }) heatScore: number; // 0-100 预测热度
+  @Column({ type: 'text', default: '{}' }) extraJson: string;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+/* ============ 练习 ============ */
+@Entity('practice_sessions')
+export class PracticeSession {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  @Index() @Column() bankId: number;
+  @Column({ default: 'random' }) mode: string; // random | sequential | recite | wrong
+  @Column({ type: 'text', default: '{}' }) settings: string;
+  @Column({ nullable: true }) startedAt: Date;
+  @Column({ nullable: true }) endedAt: Date;
+  @Column({ default: 0 }) totalCount: number;
+  @Column({ default: 0 }) correctCount: number;
+  @Column({ default: 0 }) score: number;
+  @CreateDateColumn() createdAt: Date;
+}
+
+@Entity('practice_answers')
+export class PracticeAnswer {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() sessionId: number;
+  @Column() questionId: number;
+  @Column({ type: 'text', nullable: true }) userAnswer: string;
+  @Column({ type: 'integer', nullable: true }) isCorrect: number; // 0/1, 简答为 null
+  @Column({ nullable: true }) answeredAt: Date;
+}
+
+/* ============ 错题本 / 间隔重复（借鉴 SM-2 思想） ============ */
+@Entity('wrong_questions')
+export class WrongQuestion {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  @Index() @Column() questionId: number;
+  @Index() @Column() bankId: number;
+  @Column({ default: 0 }) wrongCount: number;
+  @Column({ default: 0 }) mastered: number; // 0 未掌握 / 1 已掌握
+  @Column({ default: 0 }) reviewCount: number;
+  @Column({ default: 0 }) lapses: number; // 掌握后再次答错次数
+  @Column({ nullable: true }) firstWrongAt: Date;
+  @Column({ nullable: true }) lastReviewAt: Date;
+  @Column({ nullable: true }) dueAt: Date; // 下次复习到期时间（间隔重复）
+}
+
+@Entity('review_logs')
+export class ReviewLog {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() userId: number;
+  @Column() questionId: number;
+  @Column({ default: 0 }) rating: number; // 0-5（SM-2 评分）
+  @Column({ nullable: true }) reviewedAt: Date;
+}
+
+/* ============ 考试 ============ */
+@Entity('exams')
+export class Exam {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() name: string;
+  @Index() @Column() bankId: number;
+  @Column({ nullable: true }) creatorId: number;
+  @Column({ default: 100 }) totalScore: number;
+  @Column({ default: 60 }) passScore: number;
+  @Column({ default: 60 }) durationMinutes: number;
+  // 组卷配置: {"single":{"count":10,"score":5},...}
+  @Column({ type: 'text', default: '{}' }) configJson: string;
+  @Column({ default: 'draft' }) status: string; // draft | published | closed
+  @Column({ nullable: true }) startAt: Date;
+  @Column({ nullable: true }) endAt: Date;
+  @Column({ default: 0 }) predicted: number; // 1 = AI 预测押题卷
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+@Entity('exam_papers')
+export class ExamPaper {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() examId: number;
+  @Column() questionId: number;
+  @Column({ default: 1 }) score: number;
+  @Column({ default: 0 }) sortOrder: number;
+}
+
+@Entity('exam_records')
+export class ExamRecord {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() examId: number;
+  @Index() @Column() userId: number;
+  @Column({ type: 'text' }) snapshotJson: string; // 试卷快照（题目内容+分值，不含答案）
+  @Column({ nullable: true }) startedAt: Date;
+  @Column({ nullable: true }) submittedAt: Date;
+  @Column({ default: 0 }) usedSeconds: number;
+  @Column({ default: 0 }) score: number;
+  @Column({ default: 0 }) correctCount: number;
+  @Column({ default: 0 }) totalCount: number;
+  @Column({ type: 'text', default: '{}' }) answersJson: string;
+  @Column({ default: 0 }) predicted: number;
+}
+
+/* ============ AI 配置 / 任务 ============ */
+@Entity('ai_configs')
+export class AiConfig {
+  @PrimaryGeneratedColumn() id: number;
+  @Column({ default: 'deepseek' }) provider: string; // deepseek | openai | ollama | custom
+  @Column({ default: '' }) baseUrl: string;
+  @Column({ type: 'text', nullable: true }) apiKey: string;
+  @Column({ default: 'deepseek-chat' }) model: string;
+  @Column({ default: 1 }) enabled: number;
+  @Column({ default: 1 }) isDefault: number;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+@Entity('ai_jobs')
+export class AiJob {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() type: string; // explain | generate | predict
+  @Column({ default: 'pending' }) status: string; // pending | running | done | failed
+  @Column({ type: 'text', default: '{}' }) paramsJson: string;
+  @Column({ type: 'text', nullable: true }) resultJson: string;
+  @Column({ nullable: true }) userId: number;
+  @Column({ nullable: true }) createdAt: Date;
+  @Column({ nullable: true }) finishedAt: Date;
+}
+
+/* ============ 知识库（远期 RAG 接入点） ============ */
+@Entity('kb_documents')
+export class KbDocument {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() title: string;
+  @Column({ default: 'txt' }) docType: string; // txt | md | pdf | docx
+  @Column({ default: 0 }) size: number;
+  @Column({ type: 'text', nullable: true }) content: string; // 提取后的纯文本
+  @Column({ default: 'uploaded' }) status: string; // uploaded | parsed | chunked | embedded | failed
+  @Column({ default: '' }) knowledgeDomain: string; // TASK-002: 知识域，如 "架构设计/架构风格"
+  @Column({ nullable: true }) createdBy: number;
+  @CreateDateColumn() createdAt: Date;
+}
+
+@Entity('kb_chunks')
+export class KbChunk {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() documentId: number;
+  @Column({ default: 0 }) seq: number;
+  @Column({ type: 'text' }) content: string;
+  @Column({ default: 0 }) tokenCount: number;
+  @Column({ default: 0 }) embedded: number;
+}
+
+/** 向量存储：本地表兜底，生产可迁移 pgvector / 云向量库 */
+@Entity('kb_vectors')
+export class KbVector {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() chunkId: number;
+  @Column({ default: '' }) model: string;
+  @Column({ type: 'text' }) vectorJson: string;
+  @CreateDateColumn() createdAt: Date;
+}
+
+/* ============ 案例分析训练 ============ */
+@Entity('case_questions')
+export class CaseQuestion {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() title: string;
+  @Column({ type: 'text' }) background: string; // 案例背景材料
+  @Column({ default: '案例分析' }) subject: string; // 科目
+  @Column({ default: '' }) knowledgeDomain: string; // 知识域
+  @Column({ default: '' }) subType: string; // 案例类型（架构设计/数据库设计/系统安全等）
+  // JSON 数组: [{index, question, maxScore, referencePoints:[]}]
+  @Column({ type: 'text', default: '[]' }) subQuestionsJson: string;
+  @Column({ default: 60 }) totalTimeMinutes: number; // 限时分钟
+  @Column({ default: 3 }) difficulty: number; // 1-5
+  @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组
+  @Column({ default: 'manual' }) source: string; // manual | import | ai
+  @Column({ default: 0 }) aiGenerated: number; // 0/1
+  @Column({ nullable: true }) ownerId: number;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+@Entity('case_records')
+export class CaseRecord {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() caseId: number;
+  @Index() @Column() userId: number;
+  // 不可变快照：开始时的完整案例+子问题+得分点
+  @Column({ type: 'text', default: '{}' }) snapshotJson: string;
+  // JSON: [{subQuestionIndex, userAnswer}]
+  @Column({ type: 'text', default: '[]' }) answersJson: string;
+  // JSON: [{subQuestionIndex, score, scoredPoints:[], missedTypes:[]}]
+  @Column({ type: 'text', default: '[]' }) reviewJson: string;
+  @Column({ type: 'text', nullable: true }) aiAnalysis: string; // AI 反馈（标注生成标识）
+  @Column({ nullable: true }) startedAt: Date;
+  @Column({ nullable: true }) submittedAt: Date;
+  @Column({ default: 0 }) usedSeconds: number; // 服务端从 startedAt 计算
+  @Column({ default: 0 }) totalScore: number;
+  @Column({ default: 0 }) maxScore: number;
+  @Column({ default: 'in_progress' }) status: string; // in_progress | submitted | reviewed
+  @Column({ default: 1 }) attemptNumber: number; // 第几次作答
+  @CreateDateColumn() createdAt: Date;
+}
+
+export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord];

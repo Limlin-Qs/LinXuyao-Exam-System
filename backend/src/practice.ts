@@ -1,0 +1,136 @@
+import { Module, Controller, Get, Post, Body, Param, Query, Injectable, UseGuards, NotFoundException, BadRequestException, ForbiddenException, ParseIntPipe } from '@nestjs/common';
+import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeorm';
+import { Repository, In, DataSource } from 'typeorm';
+import { PracticeSession, PracticeAnswer, Question, QuestionBank, WrongQuestion, QuestionStat } from './entities';
+import { JwtAuthGuard, CurrentUser, grade, recordOutcome, toArr, toJson } from './common';
+
+@Injectable()
+export class PracticeService {
+  constructor(
+    @InjectRepository(PracticeSession) private sessions: Repository<PracticeSession>,
+    @InjectRepository(PracticeAnswer) private answers: Repository<PracticeAnswer>,
+    @InjectRepository(Question) private questions: Repository<Question>,
+    @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
+    @InjectRepository(WrongQuestion) private wrong: Repository<WrongQuestion>,
+    @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
+    @InjectDataSource() private dataSource: DataSource,
+  ) {}
+
+  async start(userId: number, role: string, body: { bankId: number; mode?: string; count?: number; types?: string[] }) {
+    const bank = await this.banks.findOneBy({ id: body.bankId });
+    if (!bank) throw new NotFoundException('题库不存在');
+    if (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== userId) throw new ForbiddenException('无权使用此题库');
+    const mode = body.mode || 'random';
+    const types = Array.isArray(body.types) && body.types.length ? body.types : null;
+    let rows: Question[];
+    if (mode === 'wrong') {
+      const wrongs = await this.wrong.find({ where: { userId, bankId: body.bankId, mastered: 0 } });
+      const ids = wrongs.map(w => w.questionId);
+      rows = ids.length ? await this.questions.findBy({ id: In(ids) }) : [];
+    } else {
+      const qb = this.questions.createQueryBuilder('q').where('q.bankId = :id', { id: body.bankId });
+      if (types) qb.andWhere('q.type IN (:...types)', { types });
+      rows = await qb.getMany();
+    }
+    if (!rows.length) throw new BadRequestException('该题库暂无可用题目');
+    if (mode === 'random') rows = rows.sort(() => Math.random() - 0.5);
+    else rows.sort((a, b) => a.id - b.id);
+    const count = Math.min(Number(body.count || 20), rows.length);
+    const picked = rows.slice(0, count);
+    // TASK-003: 存题目快照（含答案），确保提交时校验范围且评分不受后续修改影响
+    const snapshot = picked.map(q => ({ id: q.id, type: q.type, content: q.content, answer: q.answer, analysis: q.analysis, bankId: q.bankId, options: toArr(q.optionsJson) }));
+    const session = await this.sessions.save(this.sessions.create({ userId, bankId: body.bankId, mode, startedAt: new Date(), totalCount: picked.length, settings: JSON.stringify({ types: types || [], questions: snapshot }) }));
+    const questions = picked.map(q => ({ id: q.id, type: q.type, content: q.content, options: toArr(q.optionsJson), difficulty: q.difficulty, tags: toArr(q.tags), ...(mode === 'recite' ? { answer: q.answer, analysis: q.analysis } : {}) }));
+    return { session: { id: session.id, mode, bankId: body.bankId, bankName: bank.name, totalCount: picked.length }, questions };
+  }
+
+  async submit(userId: number, body: { sessionId: number; answers: { questionId: number; userAnswer: string }[] }) {
+    // TASK-005: 会话读取和已交卷检查移入事务，防止并发重复提交
+    return this.dataSource.transaction(async (manager) => {
+      const sessionRepo = manager.getRepository(PracticeSession);
+      const session = await sessionRepo.findOneBy({ id: body.sessionId, userId });
+      if (!session) throw new NotFoundException('练习会话不存在');
+      if (session.endedAt) throw new BadRequestException('该练习已交卷');
+
+      // TASK-003: 从快照读取题目集，不接受会话外题目
+      const settings = toJson(session.settings, {});
+      const snapshotQs: any[] = settings.questions || [];
+
+      // 去重：同一题在一次提交中只取首次答案
+      const seen = new Set<number>();
+      const answerMap = new Map<number, string>();
+      for (const a of body.answers) {
+        if (seen.has(a.questionId)) continue;
+        seen.add(a.questionId);
+        if (snapshotQs.length && !snapshotQs.some(q => q.id === a.questionId))
+          throw new BadRequestException(`题目 ${a.questionId} 不属于本练习会话`);
+        answerMap.set(a.questionId, a.userAnswer ?? '');
+      }
+
+      // 兼容旧会话（无快照）：从实时题目表读取已提交题
+      let gradeTargets = snapshotQs;
+      if (!gradeTargets.length && answerMap.size) {
+        const liveQs = await manager.getRepository(Question).findBy({ id: In([...answerMap.keys()]) });
+        gradeTargets = liveQs.map(q => ({ id: q.id, type: q.type, content: q.content, answer: q.answer, analysis: q.analysis, bankId: q.bankId, options: toArr(q.optionsJson) }));
+      }
+
+      // TASK-003: 对所有会话题目评分（缺失答案按未答处理，不静默缩小总题数）
+      const answerRepo = manager.getRepository(PracticeAnswer);
+      const result: any[] = [];
+      let correct = 0;
+      for (const q of gradeTargets) {
+        const ua = answerMap.get(q.id) ?? '';
+        const ok = grade(q as any, ua);
+        if (ok === true) correct++;
+        await answerRepo.save(answerRepo.create({ sessionId: session.id, questionId: q.id, userAnswer: ua, isCorrect: ok == null ? null : ok ? 1 : 0, answeredAt: new Date() }));
+        await recordOutcome(manager, userId, q.bankId, q as any, ok);
+        result.push({ questionId: q.id, isCorrect: ok, correctAnswer: q.answer, analysis: q.analysis, userAnswer: ua });
+      }
+
+      session.correctCount = correct;
+      session.score = session.totalCount ? Math.round((correct / session.totalCount) * 100) : 0;
+      session.endedAt = new Date();
+      await sessionRepo.save(session);
+
+      return { sessionId: session.id, totalCount: session.totalCount, correctCount: correct, score: session.score, result };
+    });
+  }
+
+  async history(userId: number) {
+    const rows = await this.sessions.createQueryBuilder('s')
+      .leftJoin(QuestionBank, 'b', 'b.id = s.bankId')
+      .select(['s.id', 's.mode', 's.totalCount', 's.correctCount', 's.score', 's.startedAt', 's.createdAt', 'b.name AS bankName'])
+      .where('s.userId = :uid', { uid: userId })
+      .orderBy('s.id', 'DESC').limit(50).getRawMany();
+    return rows.map((r: any) => ({ id: r.s_id, mode: r.s_mode, totalCount: r.s_totalCount, correctCount: r.s_correctCount, score: r.s_score, startedAt: r.s_startedAt, bankName: r.b_name }));
+  }
+
+  async sessionDetail(userId: number, id: number) {
+    const s = await this.sessions.findOneBy({ id, userId });
+    if (!s) throw new NotFoundException('会话不存在');
+    const ans = await this.answers.findBy({ sessionId: id });
+    const qs = await this.questions.findBy({ id: In(ans.map(a => a.questionId)) });
+    const qmap = new Map(qs.map(q => [q.id, q]));
+    return {
+      session: s,
+      result: ans.map(a => ({ ...a, question: qmap.get(a.questionId) ? { ...qmap.get(a.questionId), options: toArr(qmap.get(a.questionId).optionsJson) } : null })),
+    };
+  }
+}
+
+@UseGuards(JwtAuthGuard)
+@Controller('practice')
+export class PracticeController {
+  constructor(private svc: PracticeService) {}
+  @Post('start') start(@CurrentUser() u: any, @Body() b: any) { return this.svc.start(u.id, u.role, b); }
+  @Post('submit') submit(@CurrentUser() u: any, @Body() b: any) { return this.svc.submit(u.id, b); }
+  @Get('history') history(@CurrentUser() u: any) { return this.svc.history(u.id); }
+  @Get('sessions/:id') detail(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.sessionDetail(u.id, id); }
+}
+
+@Module({
+  imports: [TypeOrmModule.forFeature([PracticeSession, PracticeAnswer, Question, QuestionBank, WrongQuestion, QuestionStat])],
+  controllers: [PracticeController],
+  providers: [PracticeService],
+})
+export class PracticeModule {}

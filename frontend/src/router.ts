@@ -1,0 +1,34 @@
+import { createRouter, createWebHistory } from 'vue-router';
+import { useUserStore } from './store';
+
+const routes = [
+  { path: '/login', component: () => import('./views/Login.vue'), meta: { public: true } },
+  {
+    path: '/',
+    component: () => import('./views/Layout.vue'),
+    children: [
+      { path: '', redirect: '/dashboard' },
+      { path: 'dashboard', component: () => import('./views/Dashboard.vue'), meta: { title: '学习总览' } },
+      { path: 'banks', component: () => import('./views/Banks.vue'), meta: { title: '题库管理' } },
+      { path: 'banks/:id/questions', component: () => import('./views/Questions.vue'), meta: { title: '题目管理' } },
+      { path: 'practice', component: () => import('./views/Practice.vue'), meta: { title: '智能练习' } },
+      { path: 'case', component: () => import('./views/CaseWorkspace.vue'), meta: { title: '案例分析' } },
+      { path: 'exams', component: () => import('./views/Exams.vue'), meta: { title: '模拟考试' } },
+      { path: 'wrong', component: () => import('./views/WrongBook.vue'), meta: { title: '错题本' } },
+      { path: 'review', component: () => import('./views/Review.vue'), meta: { title: '智能复习' } },
+      { path: 'ai', component: () => import('./views/AiPanel.vue'), meta: { title: 'AI 助手' } },
+      { path: 'kb', component: () => import('./views/KnowledgeBase.vue'), meta: { title: '知识库' } },
+    ],
+  },
+];
+
+const router = createRouter({ history: createWebHistory(), routes });
+
+router.beforeEach((to) => {
+  const store = useUserStore();
+  if (!to.meta.public && !store.isLogin) return '/login';
+  if (to.path === '/login' && store.isLogin) return '/dashboard';
+  return true;
+});
+
+export default router;

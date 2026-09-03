@@ -3,6 +3,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
+import pdfParse from 'pdf-parse';
+import * as mammoth from 'mammoth';
 import { KbDocument, KbChunk, KbVector } from './entities';
 import { JwtAuthGuard, CurrentUser } from './common';
 
@@ -34,14 +36,18 @@ export class KbService {
     if (!file) throw new BadRequestException('请上传文件');
     const name = file.originalname || '未命名.txt';
     const ext = name.split('.').pop()?.toLowerCase() || 'txt';
-    const supported = ['txt', 'md', 'csv', 'json'];
+    const supported = ['txt', 'md', 'csv', 'json', 'pdf', 'docx'];
     let content = '';
-    if (supported.includes(ext)) {
+    if (ext === 'pdf') {
+      try { content = (await pdfParse(file.buffer)).text; } catch { throw new BadRequestException('PDF 解析失败：文件可能已损坏，或为扫描/图片型 PDF（暂不支持 OCR）'); }
+    } else if (ext === 'docx') {
+      try { content = (await mammoth.extractRawText({ buffer: file.buffer })).value; } catch { throw new BadRequestException('DOCX 解析失败：文件可能已损坏或不是有效的 .docx（旧版 .doc 请先另存为 .docx）'); }
+    } else if (['txt', 'md', 'csv', 'json'].includes(ext)) {
       content = file.buffer.toString('utf8');
     } else {
-      throw new BadRequestException(`暂不支持 ${ext} 格式；当前支持 ${supported.join('/')}（pdf/docx 解析为远期扩展点，见 docs/ARCHITECTURE.md）`);
+      throw new BadRequestException(`暂不支持 ${ext} 格式；当前支持 ${supported.join('/')}`);
     }
-    if (!content.trim()) throw new BadRequestException('文件内容为空');
+    if (!content.trim()) throw new BadRequestException('文件内容为空（扫描/图片型 PDF 无法提取文字，暂不支持 OCR）');
     const doc = await this.docs.save(this.docs.create({ title: name, docType: ext, size: file.size, content, status: 'uploaded', createdBy: userId }));
     return doc;
   }

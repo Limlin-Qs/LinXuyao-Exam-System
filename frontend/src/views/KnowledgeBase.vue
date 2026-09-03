@@ -2,13 +2,13 @@
   <div class="page">
     <div class="between mb">
       <b>📚 知识库</b>
-      <el-upload :show-file-list="false" :http-request="upload" accept=".txt,.md,.csv,.json">
-        <el-button type="primary" :loading="uploading"><el-icon><Upload /></el-icon> 上传资料（txt/md/csv/json）</el-button>
+      <el-upload :show-file-list="false" :http-request="upload" accept=".txt,.md,.csv,.json,.pdf,.docx">
+        <el-button type="primary" :loading="uploading"><el-icon><Upload /></el-icon> 上传资料（txt/md/csv/json/pdf/docx）</el-button>
       </el-upload>
     </div>
 
     <el-alert type="info" :closable="false" class="mb"
-      title="知识库用于沉淀教材/讲义/真题资料，上传后自动分块，可结合 AI 讲解与押题分析使用。向量化检索为远期接入点（详见 docs/ARCHITECTURE.md）。" />
+      title="知识库用于沉淀教材/讲义/真题资料，上传后自动分块，可结合 AI 讲解与押题分析使用。PDF/DOCX 自动提取文字（扫描件不支持 OCR）；向量化检索为远期接入点（详见 docs/ARCHITECTURE.md）。" />
 
     <div class="card mb">
       <div class="mb"><b>文档列表</b></div>

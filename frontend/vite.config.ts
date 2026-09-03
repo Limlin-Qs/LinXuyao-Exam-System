@@ -6,7 +6,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': { target: 'http://localhost:3000', changeOrigin: true },
+      // API_TARGET 用于临时联调环境（如 API_TARGET=http://localhost:3100 vite --port 5174），默认指向本地后端
+      '/api': { target: process.env.API_TARGET || 'http://localhost:3000', changeOrigin: true },
     },
   },
 });

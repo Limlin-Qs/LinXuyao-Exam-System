@@ -11,6 +11,7 @@
     "migrate": "ts-node src/migrate-assets.ts",
     "backup": "ts-node src/backup.ts",
     "generate-baseline": "ts-node src/generate-baseline.ts",
+    "generate-cards": "ts-node src/generate-cards.ts",
     "test": "jest",
     "test:watch": "jest --watch"
   },

@@ -34,6 +34,7 @@ const menus = [
   { path: '/banks', title: '题库管理', icon: 'Collection' },
   { path: '/practice', title: '智能练习', icon: 'EditPen' },
   { path: '/case', title: '案例分析', icon: 'Document' },
+  { path: '/cards', title: '决策训练', icon: 'Postcard' },
   { path: '/exams', title: '模拟考试', icon: 'Timer' },
   { path: '/wrong', title: '错题本', icon: 'Warning' },
   { path: '/review', title: '智能复习', icon: 'Refresh' },

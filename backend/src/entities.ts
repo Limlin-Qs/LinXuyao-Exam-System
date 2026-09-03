@@ -265,4 +265,45 @@ export class CaseRecord {
   @CreateDateColumn() createdAt: Date;
 }
 
-export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord];
+/* ============ 架构决策训练卡（TASK-009） ============ */
+@Entity('decision_cards')
+export class DecisionCard {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() title: string;
+  @Column({ type: 'text' }) scenario: string; // 场景/问题
+  @Column({ type: 'text', default: '' }) constraints: string; // 关键约束
+  @Column({ type: 'text', default: '' }) qualityAttributes: string; // 关键质量属性
+  // JSON 数组: [{name, description}]（2-6 个候选方案）
+  @Column({ type: 'text', default: '[]' }) candidatesJson: string;
+  @Column({ default: 0 }) decisionIndex: number; // 最终决策对应候选下标
+  @Column({ type: 'text' }) tradeoffs: string; // 理由/权衡
+  @Column({ type: 'text', default: '' }) reference: string; // 参考结论来源（如 ADR-0001）
+  @Column({ type: 'text' }) reevaluation: string; // 重新评估条件
+  @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组，tags[0]=一级知识域（口径同题目/统计）
+  @Column({ nullable: true }) relatedCaseId: number; // 关联案例题
+  @Column({ type: 'text', nullable: true }) relatedMaterial: string; // 关联论文素材（文本，论文模块属 TASK-013）
+  @Column({ default: 'manual' }) source: string; // adr | manual | import
+  // TASK-009：人工确认闸门（非空=已确认可训练；草稿全文仅 owner 可见，用于人工核对）
+  @Column({ type: 'datetime', nullable: true }) verifiedAt: Date;
+  @Column() ownerId: number;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+@Entity('decision_card_attempts')
+export class DecisionCardAttempt {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() cardId: number;
+  @Index() @Column() userId: number;
+  @Column({ default: 1 }) attemptNumber: number; // 同卡同人递增
+  @Column({ default: 0 }) chosenIndex: number;
+  @Column({ default: '' }) chosenName: string; // 所选候选名快照（防卡编辑后历史漂移）
+  @Column({ type: 'text' }) reasoning: string; // 先作答理由（揭示参考结论前提交）
+  // JSON: 遗漏类型数组（复盘时写入）
+  @Column({ type: 'text', default: '[]' }) missedTypesJson: string;
+  @Column({ type: 'text', nullable: true }) missedNotes: string;
+  @Column({ type: 'datetime', nullable: true }) reviewedAt: Date;
+  @CreateDateColumn() createdAt: Date;
+}
+
+export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, DecisionCard, DecisionCardAttempt];

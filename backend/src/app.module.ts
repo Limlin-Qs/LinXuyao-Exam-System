@@ -13,6 +13,7 @@ import { StatsModule } from './stats';
 import { AiModule } from './ai';
 import { KbModule } from './kb';
 import { CasesModule } from './cases';
+import { CardsModule } from './cards';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { CasesModule } from './cases';
     AiModule,
     KbModule,
     CasesModule,
+    CardsModule,
   ],
 })
 export class AppModule {}

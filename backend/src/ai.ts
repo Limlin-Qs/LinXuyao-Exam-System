@@ -1,8 +1,15 @@
 import { Module, Controller, Get, Put, Post, Body, Injectable, UseGuards, NotFoundException, BadRequestException, ForbiddenException, ParseIntPipe } from '@nestjs/common';
 import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
+import { IsInt, Min, IsOptional, IsBoolean } from 'class-validator';
 import { AiConfig, Question, QuestionStat, QuestionBank, Exam, ExamPaper } from './entities';
 import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, AIClient, toArr, toJson } from './common';
+
+export class PredictDto {
+  @IsInt() @Min(1) bankId: number;
+  @IsOptional() @IsBoolean() withAi?: boolean;
+  @IsOptional() @IsBoolean() withExam?: boolean;
+}
 
 const DEFAULT_BASE = { deepseek: 'https://api.deepseek.com', openai: 'https://api.openai.com/v1', ollama: 'http://localhost:11434/v1' };
 
@@ -119,18 +126,21 @@ export class AiService {
     return { ok: true, created: created.length, items: created };
   }
 
-  /** 预测押题：基于热度统计排序 + 标签频次，可选 AI 解读与生成押题卷 */
-  async predict(userId: number, role: string, body: { bankId: number; withAi?: boolean; withExam?: boolean }) {
+  /** 预测押题：基于热度统计排序 + 标签频次，可选 AI 解读与生成押题卷
+   * 题池口径 v2（2026-09-03）：与组卷统一——非 AI 题 + 已确认 AI 题（verifiedAt 非空）；未确认 AI 题不进热度榜/知识点热度/押题卷 */
+  async predict(userId: number, role: string, body: PredictDto) {
     const bank = await this.banks.findOneBy({ id: body.bankId });
     if (!bank) throw new NotFoundException('题库不存在');
     if (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== userId) throw new ForbiddenException('无权查看此题库统计');
     const stats = await this.stats.findBy({ bankId: body.bankId });
-    const questions = await this.questions.findBy({ bankId: body.bankId });
-    const qmap = new Map(questions.map(q => [q.id, q]));
-    const hot = stats.filter(s => s.totalAttempts > 0).sort((a, b) => b.heatScore - a.heatScore).slice(0, 20);
+    const allQuestions = await this.questions.findBy({ bankId: body.bankId });
+    const pool = allQuestions.filter(q => !q.aiGenerated || q.verifiedAt);
+    const poolIds = new Set(pool.map(q => q.id));
+    const qmap = new Map(pool.map(q => [q.id, q]));
+    const hot = stats.filter(s => s.totalAttempts > 0 && poolIds.has(s.questionId)).sort((a, b) => b.heatScore - a.heatScore).slice(0, 20);
     const hotQuestions = hot.map(s => ({ questionId: s.questionId, heatScore: s.heatScore, totalAttempts: s.totalAttempts, correctRate: Math.round((s.correctCount / s.totalAttempts) * 100), content: qmap.get(s.questionId)?.content?.slice(0, 100) }));
     const tagFreq: Record<string, { count: number; heat: number }> = {};
-    questions.forEach(q => toArr(q.tags).forEach(t => { if (!tagFreq[t]) tagFreq[t] = { count: 0, heat: 0 }; tagFreq[t].count++; }));
+    pool.forEach(q => toArr(q.tags).forEach(t => { if (!tagFreq[t]) tagFreq[t] = { count: 0, heat: 0 }; tagFreq[t].count++; }));
     stats.forEach(s => { const q = qmap.get(s.questionId); toArr(q?.tags || []).forEach(t => { if (tagFreq[t]) tagFreq[t].heat += s.heatScore; }); });
     const tagHeat = Object.entries(tagFreq).map(([tag, v]) => ({ tag, count: v.count, heat: v.heat })).sort((a, b) => b.heat - a.heat).slice(0, 15);
     let aiAnalysis = null;
@@ -147,18 +157,21 @@ export class AiService {
     let exam: any = null;
     if (body.withExam && hot.length >= 5) {
       if (role !== 'admin' && bank.ownerId !== userId) throw new ForbiddenException('无权在此题库创建押题卷');
-      const config = { single: { count: Math.min(5, hot.length), score: 10 }, judge: { count: Math.min(3, hot.length), score: 5 } };
+      // 试卷与分值保持一致：实际入库 picked.length 道题、每题 10 分，totalScore 同步（不再使用与试卷脱节的 5+3 配置）
+      const picked = hot.slice(0, 8).map(s => s.questionId);
+      const config = { single: { count: picked.length, score: 10 } };
+      const totalScore = picked.length * 10;
       await this.dataSource.transaction(async (manager) => {
         const examRepo = manager.getRepository(Exam);
         const paperRepo = manager.getRepository(ExamPaper);
-        exam = await examRepo.save(examRepo.create({ name: `AI 预测押题卷（${bank.name}）`, bankId: body.bankId, creatorId: userId, totalScore: Math.min(5, hot.length) * 10 + Math.min(3, hot.length) * 5, passScore: 60, durationMinutes: 30, configJson: JSON.stringify(config), predicted: 1 }));
+        exam = await examRepo.save(examRepo.create({ name: `AI 预测押题卷（${bank.name}）`, bankId: body.bankId, creatorId: userId, totalScore, passScore: 60, durationMinutes: 30, configJson: JSON.stringify(config), predicted: 1 }));
         let sort = 0;
-        for (const q of hot.slice(0, 8)) {
-          await paperRepo.save(paperRepo.create({ examId: exam.id, questionId: q.questionId, score: 10, sortOrder: sort++ }));
+        for (const qid of picked) {
+          await paperRepo.save(paperRepo.create({ examId: exam.id, questionId: qid, score: 10, sortOrder: sort++ }));
         }
       });
     }
-    return { bankId: body.bankId, generatedAt: new Date(), hotQuestions, tagHeat, aiAnalysis, exam: exam ? { id: exam.id, name: exam.name, predicted: true } : null };
+    return { bankId: body.bankId, poolVersion: 2, excludedUnverified: allQuestions.length - pool.length, generatedAt: new Date(), hotQuestions, tagHeat, aiAnalysis, exam: exam ? { id: exam.id, name: exam.name, predicted: true } : null };
   }
 }
 
@@ -172,7 +185,7 @@ export class AiController {
   @Put('config') saveConfig(@Body() b: any) { return this.svc.saveConfig(b); }
   @Post('explain') explain(@CurrentUser() u: any, @Body() b: any) { return this.svc.explain(u.id, u.role, b); }
   @Post('generate') generate(@CurrentUser() u: any, @Body() b: any) { return this.svc.generate(u.id, u.role, b); }
-  @Post('predict') predict(@CurrentUser() u: any, @Body() b: any) { return this.svc.predict(u.id, u.role, b); }
+  @Post('predict') predict(@CurrentUser() u: any, @Body() b: PredictDto) { return this.svc.predict(u.id, u.role, b); }
 }
 
 @Module({

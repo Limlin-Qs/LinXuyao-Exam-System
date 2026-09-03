@@ -149,7 +149,7 @@ export class ExamsService {
       .select(['r.id', 'r.examId', 'r.score', 'r.correctCount', 'r.totalCount', 'r.usedSeconds', 'r.submittedAt', 'r.predicted', 'e.name AS examName', 'e.passScore AS passScore'])
       .where('r.userId = :uid', { uid: userId })
       .orderBy('r.id', 'DESC').limit(50).getRawMany();
-    return rows.map((r: any) => ({ id: r.r_id, examId: r.r_examId, examName: r.e_name, score: r.r_score, correctCount: r.r_correctCount, totalCount: r.r_totalCount, usedSeconds: r.r_usedSeconds, submittedAt: r.r_submittedAt, predicted: r.r_predicted, passScore: r.e_passScore }));
+    return rows.map((r: any) => ({ id: r.r_id, examId: r.r_examId, examName: r.examName, score: r.r_score, correctCount: r.r_correctCount, totalCount: r.r_totalCount, usedSeconds: r.r_usedSeconds, submittedAt: r.r_submittedAt, predicted: r.r_predicted, passScore: r.passScore }));
   }
 
   async recordDetail(userId: number, id: number) {

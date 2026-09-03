@@ -76,4 +76,13 @@ describe('ExamsService - TASK-005', () => {
     expect(rec!.usedSeconds).toBeGreaterThan(0);
     expect(rec!.usedSeconds).toBeLessThan(99999);
   });
+
+  test('历史记录返回考试名称与及格线（回归：AS 别名键映射）', async () => {
+    const rows = await service.listRecords(userId);
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    for (const r of rows) {
+      expect(r.examName).toBe('test-exam');
+      expect(r.passScore).toBe(18);
+    }
+  });
 });

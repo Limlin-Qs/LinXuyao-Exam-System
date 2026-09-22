@@ -28,7 +28,7 @@ npm install
 npm run dev
 ```
 
-打开 http://localhost:5173 即可使用。
+打开 http://localhost:4107 即可使用。
 
 ## 内置账号
 

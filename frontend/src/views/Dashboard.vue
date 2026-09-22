@@ -36,6 +36,31 @@
       </div>
     </div>
 
+    <div class="card" style="margin-bottom:14px">
+      <div class="between mb">
+        <div>
+          <b>案例复盘</b>
+          <span class="text-muted" style="font-size:12px;margin-left:10px">遗漏统计来自你的案例自评，不与客观题正确率混算</span>
+        </div>
+        <div class="flex gap">
+          <el-button size="small" @click="$router.push({ path: '/case', query: { view: 'history' } })">作答记录</el-button>
+          <el-button size="small" type="warning" @click="$router.push({ path: '/case', query: { view: 'mistakes' } })">案例错因本</el-button>
+        </div>
+      </div>
+      <div class="flex gap case-review-row">
+        <div class="case-review-count">
+          <span class="text-muted">待复盘</span>
+          <b>{{ caseSummary.pendingReview }}</b>
+          <el-button v-if="caseSummary.pendingReview > 0" type="primary" link @click="$router.push({ path: '/case', query: { view: 'history', status: 'submitted' } })">立即处理</el-button>
+        </div>
+        <div style="flex:1">
+          <div class="text-muted mb">高频遗漏类型</div>
+          <el-tag v-for="item in caseSummary.byType.slice(0, 4)" :key="item.name" type="warning" effect="plain" class="case-tag">{{ item.name }} · {{ item.count }}</el-tag>
+          <span v-if="!caseSummary.byType.length" class="text-muted">完成案例复盘并标记遗漏后，这里会给出补弱方向。</span>
+        </div>
+      </div>
+    </div>
+
     <!-- TASK-007: 知识域掌握度（薄弱优先，可直接进入练习/复习） -->
     <div class="card" style="margin-bottom:14px">
       <div class="between mb">
@@ -137,12 +162,14 @@ import api from '../api';
 
 const s = reactive({ practiceSessions: 0, correctRate: 0, dueCount: 0, avgExamScore: 0, banks: 0, questions: 0, masteredCount: 0, recent: [] as any[] });
 const d = reactive({ domains: [] as any[], trend: [] as any[], totals: null as any });
+const caseSummary = reactive({ pendingReview: 0, byType: [] as Array<{ name: string; count: number }> });
 const modeName = (m: string) => ({ random: '随机练习', sequential: '顺序练习', recite: '背题模式', wrong: '错题练习' }[m] || m);
 const rateColor = (r: number | null) => (r == null ? '#c0c4cc' : r < 60 ? '#f56c6c' : r < 80 ? '#e6a23c' : '#67c23a');
 
 onMounted(async () => {
   Object.assign(s, await api.get('/stats/dashboard'));
   try { Object.assign(d, await api.get('/stats/domains')); } catch { /* 知识域统计失败不阻塞仪表盘 */ }
+  try { Object.assign(caseSummary, await api.get('/cases/mistakes/summary')); } catch { /* 案例统计失败不阻塞仪表盘 */ }
 });
 </script>
 
@@ -156,4 +183,8 @@ onMounted(async () => {
 .trend-bar { width: 55%; max-width: 34px; border-radius: 3px 3px 0 0; transition: height 0.3s; }
 .trend-n { font-size: 12px; color: #909399; }
 .trend-date { font-size: 12px; color: #c0c4cc; }
+.case-review-row { align-items: center; }
+.case-review-count { min-width: 150px; padding-right: 18px; border-right: 1px solid #ebeef5; }
+.case-review-count b { font-size: 28px; margin: 0 10px; }
+.case-tag { margin-right: 8px; margin-bottom: 6px; }
 </style>

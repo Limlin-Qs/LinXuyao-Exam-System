@@ -57,13 +57,34 @@ export class SubmitCaseDto {
 class ReviewItemDto {
   @IsInt() subQuestionIndex: number;
   @IsNumber() @Min(0) score: number;
-  @IsArray() @IsNumber({}, { each: true }) scoredPoints: number[];
-  @IsArray() @IsString({ each: true }) missedTypes: string[];
+  @IsArray() @IsInt({ each: true }) @Min(0, { each: true }) scoredPoints: number[];
+  @IsArray() @IsString({ each: true }) @IsIn(MissedTypeList, { each: true }) missedTypes: string[];
 }
 
 export class ReviewCaseDto {
   @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => ReviewItemDto) review: ReviewItemDto[];
 }
+
+export class ListCaseRecordsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) pageSize?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) caseId?: number;
+  @IsOptional() @IsIn(['in_progress', 'submitted', 'reviewed']) status?: string;
+  @IsOptional() @IsIn(MissedTypeList) missedType?: string;
+}
+
+type CaseSnapshot = {
+  title?: string;
+  knowledgeDomain?: string;
+  subQuestions?: Array<{ index: number; question: string; maxScore?: number; referencePoints?: string[] }>;
+};
+
+type StoredCaseReview = {
+  subQuestionIndex: number;
+  score?: number;
+  scoredPoints?: number[];
+  missedTypes?: string[];
+};
 
 /* ---------- Service ---------- */
 @Injectable()
@@ -106,7 +127,7 @@ export class CasesService {
     return { id: c.id, title: c.title, maxScore, subQuestionCount: subQuestions.length };
   }
 
-  async list(page: number, pageSize: number, q?: string) {
+  async list(userId: number, page: number, pageSize: number, q?: string) {
     const qb = this.cases.createQueryBuilder('c').select([
       'c.id', 'c.title', 'c.knowledgeDomain', 'c.subType', 'c.totalTimeMinutes',
       'c.difficulty', 'c.tags', 'c.subQuestionsJson', 'c.createdAt',
@@ -114,10 +135,32 @@ export class CasesService {
     if (q) qb.andWhere('(c.title LIKE :q OR c.knowledgeDomain LIKE :q OR c.subType LIKE :q)', { q: `%${q}%` });
     qb.orderBy('c.id', 'DESC').skip((page - 1) * pageSize).take(pageSize);
     const [items, total] = await qb.getManyAndCount();
+    const caseIds = items.map(c => c.id);
+    const userRecords = caseIds.length
+      ? await this.records.find({ where: { userId, caseId: In(caseIds) }, order: { id: 'DESC' } })
+      : [];
+    const activity = new Map<number, { count: number; latest: CaseRecord }>();
+    for (const record of userRecords) {
+      const current = activity.get(record.caseId);
+      if (current) current.count += 1;
+      else activity.set(record.caseId, { count: 1, latest: record });
+    }
     return {
       items: items.map(c => {
         const sqs = toArr(c.subQuestionsJson);
-        return { id: c.id, title: c.title, knowledgeDomain: c.knowledgeDomain, subType: c.subType, totalTimeMinutes: c.totalTimeMinutes, difficulty: c.difficulty, tags: toArr(c.tags), subQuestionCount: sqs.length, maxScore: this.calcMaxScore(sqs), createdAt: c.createdAt };
+        const ownActivity = activity.get(c.id);
+        const latest = ownActivity?.latest;
+        return {
+          id: c.id, title: c.title, knowledgeDomain: c.knowledgeDomain, subType: c.subType,
+          totalTimeMinutes: c.totalTimeMinutes, difficulty: c.difficulty, tags: toArr(c.tags),
+          subQuestionCount: sqs.length, maxScore: this.calcMaxScore(sqs), createdAt: c.createdAt,
+          attemptCount: ownActivity?.count || 0,
+          latestRecord: latest ? {
+            recordId: latest.id, attemptNumber: latest.attemptNumber, status: latest.status,
+            totalScore: latest.totalScore, maxScore: latest.maxScore, usedSeconds: latest.usedSeconds,
+            submittedAt: latest.submittedAt, createdAt: latest.createdAt,
+          } : null,
+        };
       }),
       total,
     };
@@ -215,12 +258,29 @@ export class CasesService {
     const rec = await this.records.findOneBy({ id: recordId, userId });
     if (!rec) throw new NotFoundException('作答记录不存在');
     if (rec.status === 'in_progress') throw new BadRequestException('请先提交答案再复盘');
-    const totalScore = dto.review.reduce((sum, r) => sum + (Number(r.score) || 0), 0);
-    rec.reviewJson = JSON.stringify(dto.review);
-    rec.totalScore = totalScore;
-    rec.status = 'reviewed';
-    await this.records.save(rec);
-    return { recordId: rec.id, totalScore, maxScore: rec.maxScore, status: rec.status };
+    if (rec.status === 'reviewed') throw new BadRequestException('复盘已保存，历史记录不可重复覆盖');
+    const snap = toJson(rec.snapshotJson, {});
+    const subQuestions = Array.isArray(snap.subQuestions) ? snap.subQuestions : [];
+    const reviewMap = new Map(dto.review.map(item => [item.subQuestionIndex, item]));
+    if (reviewMap.size !== dto.review.length || reviewMap.size !== subQuestions.length) {
+      throw new BadRequestException('每道子问题必须且只能提交一条复盘');
+    }
+    const normalizedReview = subQuestions.map((sq: any) => {
+      const item = reviewMap.get(sq.index);
+      if (!item) throw new BadRequestException(`缺少问题 ${sq.index} 的复盘`);
+      if (item.score > Number(sq.maxScore || 0)) throw new BadRequestException(`问题 ${sq.index} 的得分不能超过满分`);
+      const pointCount = Array.isArray(sq.referencePoints) ? sq.referencePoints.length : 0;
+      if (item.scoredPoints.some(point => point >= pointCount)) throw new BadRequestException(`问题 ${sq.index} 包含无效得分点`);
+      return item;
+    });
+    const totalScore = normalizedReview.reduce((sum, r) => sum + (Number(r.score) || 0), 0);
+    const updated = await this.records.createQueryBuilder()
+      .update(CaseRecord)
+      .set({ reviewJson: JSON.stringify(normalizedReview), totalScore, status: 'reviewed' })
+      .where('id = :recordId AND userId = :userId AND status = :status', { recordId, userId, status: 'submitted' })
+      .execute();
+    if (!updated.affected) throw new BadRequestException('复盘状态已变化，请刷新后查看');
+    return { recordId: rec.id, totalScore, maxScore: rec.maxScore, status: 'reviewed' };
   }
 
   async recordDetail(recordId: number, userId: number) {
@@ -234,30 +294,98 @@ export class CasesService {
       totalScore: rec.totalScore, maxScore: rec.maxScore,
       startedAt: rec.startedAt, submittedAt: rec.submittedAt,
       title: snap.title, background: snap.background,
+      knowledgeDomain: snap.knowledgeDomain || '', subType: snap.subType || '',
+      totalTimeMinutes: snap.totalTimeMinutes, difficulty: snap.difficulty,
       subQuestions: submitted ? (snap.subQuestions || []) : this.stripRefPoints(snap.subQuestions || []),
       answers: toArr(rec.answersJson),
       review: toArr(rec.reviewJson),
       aiAnalysis: rec.aiAnalysis ? toJson(rec.aiAnalysis, null) : null,
+      createdAt: rec.createdAt,
     };
   }
 
-  async listRecords(userId: number, page: number, pageSize: number, caseId?: number) {
-    const where: any = { userId };
-    if (caseId) where.caseId = caseId;
-    const [items, total] = await this.records.findAndCount({
-      where, order: { id: 'DESC' }, skip: (page - 1) * pageSize, take: pageSize,
-    });
+  async listRecords(userId: number, page: number, pageSize: number, caseId?: number, status?: string, missedType?: string) {
+    const qb = this.records.createQueryBuilder('r').where('r.userId = :userId', { userId });
+    if (caseId) qb.andWhere('r.caseId = :caseId', { caseId });
+    if (status) qb.andWhere('r.status = :status', { status });
+    if (missedType) qb.andWhere('r.reviewJson LIKE :missedType', { missedType: `%"${missedType}"%` });
+    qb.orderBy('r.id', 'DESC').skip((page - 1) * pageSize).take(pageSize);
+    const [items, total] = await qb.getManyAndCount();
     // 批量取案例标题
     const caseIds = [...new Set(items.map(r => r.caseId))];
-    const caseMap = new Map((await this.cases.find({ where: { id: In(caseIds) }, select: ['id', 'title'] })).map(c => [c.id, c.title]));
+    const caseMap = new Map((caseIds.length
+      ? await this.cases.find({ where: { id: In(caseIds) }, select: ['id', 'title'] })
+      : []).map(c => [c.id, c.title]));
     return {
-      items: items.map(r => ({
-        recordId: r.id, caseId: r.caseId, caseTitle: caseMap.get(r.caseId) || '',
-        attemptNumber: r.attemptNumber, status: r.status,
-        totalScore: r.totalScore, maxScore: r.maxScore, usedSeconds: r.usedSeconds,
-        submittedAt: r.submittedAt, createdAt: r.createdAt,
-      })),
+      items: items.map(r => {
+        const snap = toJson(r.snapshotJson, {});
+        return {
+          recordId: r.id, caseId: r.caseId, caseTitle: caseMap.get(r.caseId) || snap.title || '历史案例',
+          attemptNumber: r.attemptNumber, status: r.status,
+          totalScore: r.totalScore, maxScore: r.maxScore, usedSeconds: r.usedSeconds,
+          submittedAt: r.submittedAt, createdAt: r.createdAt,
+        };
+      }),
       total,
+    };
+  }
+
+  async mistakeSummary(userId: number) {
+    const allRecords = await this.records.find({ where: { userId }, order: { id: 'DESC' } });
+    const records = allRecords.filter(record => record.status === 'reviewed');
+    const currentCaseIds = [...new Set(records.map(record => record.caseId))];
+    const availableCaseIds = new Set((currentCaseIds.length
+      ? await this.cases.find({ where: { id: In(currentCaseIds) }, select: ['id'] })
+      : []).map(item => item.id));
+    const typeCounts = new Map<string, number>();
+    const domainCounts = new Map<string, number>();
+    const caseCounts = new Map<number, { caseId: number; caseTitle: string; count: number; available: boolean }>();
+    const recordIdsWithMisses = new Set<number>();
+    const validMissedTypes = new Set<string>(MissedTypeList);
+    const details: Array<{
+      recordId: number; caseId: number; caseTitle: string; knowledgeDomain: string;
+      subQuestionIndex: number; question: string; missedTypes: string[]; submittedAt: Date | null;
+      available: boolean;
+    }> = [];
+
+    for (const record of records) {
+      const snapshot = toJson(record.snapshotJson, {}) as CaseSnapshot;
+      const reviews = toArr(record.reviewJson) as StoredCaseReview[];
+      const questions = new Map((snapshot.subQuestions || []).map(item => [item.index, item]));
+      const caseTitle = snapshot.title || '历史案例';
+      const knowledgeDomain = snapshot.knowledgeDomain || '未标注';
+      for (const review of reviews) {
+        const missedTypes = (review.missedTypes || []).filter(type => validMissedTypes.has(type));
+        if (!missedTypes.length) continue;
+        recordIdsWithMisses.add(record.id);
+        missedTypes.forEach(type => typeCounts.set(type, (typeCounts.get(type) || 0) + 1));
+        domainCounts.set(knowledgeDomain, (domainCounts.get(knowledgeDomain) || 0) + missedTypes.length);
+        const current = caseCounts.get(record.caseId);
+        if (current) current.count += missedTypes.length;
+        else caseCounts.set(record.caseId, {
+          caseId: record.caseId, caseTitle, count: missedTypes.length, available: availableCaseIds.has(record.caseId),
+        });
+        details.push({
+          recordId: record.id, caseId: record.caseId, caseTitle, knowledgeDomain,
+          subQuestionIndex: review.subQuestionIndex,
+          question: questions.get(review.subQuestionIndex)?.question || `问题 ${review.subQuestionIndex}`,
+          missedTypes, submittedAt: record.submittedAt, available: availableCaseIds.has(record.caseId),
+        });
+      }
+    }
+
+    const sortedCounts = (source: Map<string, number>) => [...source.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    return {
+      pendingReview: allRecords.filter(record => record.status === 'submitted').length,
+      totalReviewedRecords: records.length,
+      recordsWithMisses: recordIdsWithMisses.size,
+      totalMissMarks: [...typeCounts.values()].reduce((sum, count) => sum + count, 0),
+      byType: sortedCounts(typeCounts),
+      byDomain: sortedCounts(domainCounts),
+      byCase: [...caseCounts.values()].sort((a, b) => b.count - a.count || a.caseId - b.caseId),
+      details,
     };
   }
 
@@ -288,6 +416,7 @@ export class CasesService {
     const rec = await this.records.findOneBy({ id: recordId, userId });
     if (!rec) throw new NotFoundException('作答记录不存在');
     if (rec.status === 'in_progress') throw new BadRequestException('请先提交答案再请求 AI 分析');
+    if (rec.aiAnalysis) throw new BadRequestException('AI 点评已存在，不会覆盖历史结果');
     const snap = toJson(rec.snapshotJson, {});
     const answers = toArr(rec.answersJson);
     const answerMap = new Map(answers.map((a: any) => [a.subQuestionIndex, a.userAnswer || '']));
@@ -308,8 +437,12 @@ export class CasesService {
       { temperature: 0.4, maxTokens: 2048 },
     );
     const stored = JSON.stringify({ model: process.env.AI_MODEL || cfg?.model || '', generatedAt: new Date().toISOString(), analysis: result });
-    rec.aiAnalysis = stored;
-    await this.records.save(rec);
+    const updated = await this.records.createQueryBuilder()
+      .update(CaseRecord)
+      .set({ aiAnalysis: stored })
+      .where('id = :recordId AND userId = :userId AND aiAnalysis IS NULL', { recordId, userId })
+      .execute();
+    if (!updated.affected) throw new BadRequestException('AI 点评已存在，不会覆盖历史结果');
     return toJson(stored, null);
   }
 }
@@ -322,8 +455,16 @@ export class CasesController {
 
   @Post() create(@CurrentUser() u: any, @Body() dto: CreateCaseDto) { return this.svc.create(u.id, u.role, dto); }
   @Get() list(@CurrentUser() u: any, @Query('page', new ParseIntPipe({ optional: true })) page?: number, @Query('pageSize', new ParseIntPipe({ optional: true })) pageSize?: number, @Query('q') q?: string) {
-    return this.svc.list(Math.max(1, page || 1), Math.min(50, Math.max(1, pageSize || 10)), q);
+    return this.svc.list(u.id, Math.max(1, page || 1), Math.min(50, Math.max(1, pageSize || 10)), q);
   }
+
+  // 静态 records 路由必须声明在动态 :id 之前，避免 records 被 ParseIntPipe 当成案例 id。
+  @Get('records') listRecords(@CurrentUser() u: any, @Query() query: ListCaseRecordsQueryDto) {
+    return this.svc.listRecords(u.id, query.page || 1, query.pageSize || 10, query.caseId, query.status, query.missedType);
+  }
+  @Get('records/:id') recordDetail(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.recordDetail(id, u.id); }
+  @Get('mistakes/summary') mistakeSummary(@CurrentUser() u: any) { return this.svc.mistakeSummary(u.id); }
+
   @Get(':id') get(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Query('full') full?: string) {
     return this.svc.get(id, u.id, u.role, full === 'true');
   }
@@ -335,10 +476,6 @@ export class CasesController {
   @Post('records/:id/review') review(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Body() dto: ReviewCaseDto) { return this.svc.review(id, u.id, dto); }
   @Post('records/:id/ai-analysis') aiAnalysis(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.aiAnalysis(id, u.id); }
 
-  @Get('records') listRecords(@CurrentUser() u: any, @Query('page', new ParseIntPipe({ optional: true })) page?: number, @Query('pageSize', new ParseIntPipe({ optional: true })) pageSize?: number, @Query('caseId', new ParseIntPipe({ optional: true })) caseId?: number) {
-    return this.svc.listRecords(u.id, Math.max(1, page || 1), Math.min(50, Math.max(1, pageSize || 10)), caseId);
-  }
-  @Get('records/:id') recordDetail(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.recordDetail(id, u.id); }
   @Get(':id/records') caseRecords(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.caseRecords(id, u.id); }
 }
 

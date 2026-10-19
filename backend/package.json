@@ -12,6 +12,9 @@
     "backup": "ts-node src/backup.ts",
     "generate-baseline": "ts-node src/generate-baseline.ts",
     "generate-cards": "ts-node src/generate-cards.ts",
+    "import-real-exams": "ts-node src/import-real-exams.ts",
+    "import-real-exam-cases": "ts-node src/import-real-exam-cases.ts",
+    "import-real-exam-essays": "ts-node src/import-real-exam-essays.ts",
     "test": "jest",
     "test:watch": "jest --watch"
   },

@@ -236,8 +236,10 @@ export class CaseQuestion {
   @Column({ default: 60 }) totalTimeMinutes: number; // 限时分钟
   @Column({ default: 3 }) difficulty: number; // 1-5
   @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组
-  @Column({ default: 'manual' }) source: string; // manual | import | ai
+  @Column({ default: 'manual' }) source: string; // manual | import | ai | real-exam
   @Column({ default: 0 }) aiGenerated: number; // 0/1
+  // 真题/案例准入闸门：非空 = 已人工核实（与 Question.verifiedAt 同口径，见 common.isCaseExamPoolEligible）
+  @Column({ type: 'datetime', nullable: true }) verifiedAt: Date;
   @Column({ nullable: true }) ownerId: number;
   @CreateDateColumn() createdAt: Date;
   @UpdateDateColumn() updatedAt: Date;
@@ -263,6 +265,63 @@ export class CaseRecord {
   @Column({ default: 'in_progress' }) status: string; // in_progress | submitted | reviewed
   @Column({ default: 1 }) attemptNumber: number; // 第几次作答
   @CreateDateColumn() createdAt: Date;
+}
+
+/* ============ 论文训练（TASK-013） ============ */
+@Entity('essay_questions')
+export class EssayQuestion {
+  @PrimaryGeneratedColumn() id: number;
+  @Column() title: string; // 论题标题，如“论数据分片技术及其应用”
+  @Column({ default: '论文' }) subject: string; // 科目
+  // 套题标识：同一年场次的多个论题共享 setKey，用于“四选一”分组展示
+  @Index() @Column({ default: '' }) setKey: string; // 如 "2024-h2"
+  @Column({ default: '' }) year: string; // "2024"
+  @Column({ default: '' }) session: string; // h1 | h2
+  @Column({ default: 0 }) orderIndex: number; // 该套内第几题 1..n
+  @Column({ type: 'text', default: '' }) background: string; // 论题背景说明（题干引导段）
+  // JSON 数组: ["概要叙述…", "详细论述…", "结合项目…"]（写作要求）
+  @Column({ type: 'text', default: '[]' }) requirementsJson: string;
+  // JSON 数组: [{label, content}]（参考提纲/备考提示，兼具采分导向作用）
+  @Column({ type: 'text', default: '[]' }) outlineJson: string;
+  @Column({ default: 75 }) maxScore: number; // 论文满分（通常 75 分）
+  @Column({ default: 120 }) totalTimeMinutes: number; // 限时（分钟）
+  @Column({ default: 3 }) difficulty: number; // 1-5
+  @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组
+  @Column({ default: 'manual' }) source: string; // manual | import | ai | real-exam
+  @Column({ default: 0 }) aiGenerated: number; // 0/1
+  // 准入闸门：非空 = 已人工核实（同 CaseQuestion/Question 口径）
+  @Column({ type: 'datetime', nullable: true }) verifiedAt: Date;
+  @Column({ nullable: true }) ownerId: number;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+@Entity('essay_records')
+export class EssayRecord {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() questionId: number;
+  @Index() @Column() userId: number;
+  // 不可变快照：开始时的论题+写作要求+参考提纲（提交后按快照展示与自评）
+  @Column({ type: 'text', default: '{}' }) snapshotJson: string;
+  // 草稿正文：可反复保存，不算提交，供 AI 修改建议参考（AI 不覆盖原稿）
+  @Column({ type: 'text', default: '' }) draft: string;
+  // 提交正文：提交即冻结，不得再改；版本以一次提交为单位
+  @Column({ type: 'text', default: '' }) content: string;
+  @Column({ default: 0 }) wordCount: number;
+  // JSON: [{index, covered, note}] 逐条写作要求自评（对应要求一/二/三）
+  @Column({ type: 'text', default: '[]' }) selfCheckJson: string;
+  @Column({ nullable: true }) selfScore: number; // 自评总分（可选）
+  // AI 反馈（标注生成标识；与提交正文分开存储，不覆盖原稿）
+  @Column({ type: 'text', nullable: true }) aiFeedback: string;
+  @Column({ default: 'in_progress' }) status: string; // in_progress | submitted | reviewed
+  @Column({ default: 1 }) attemptNumber: number; // 第几次作答
+  @Column({ default: 1 }) version: number; // 提交版本号（提交时 = attemptNumber）
+  @Column({ nullable: true }) startedAt: Date;
+  @Column({ nullable: true }) submittedAt: Date;
+  @Column({ nullable: true }) reviewedAt: Date;
+  @Column({ default: 0 }) usedSeconds: number; // 服务端从 startedAt 计算
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
 }
 
 /* ============ 架构决策训练卡（TASK-009） ============ */
@@ -306,4 +365,4 @@ export class DecisionCardAttempt {
   @CreateDateColumn() createdAt: Date;
 }
 
-export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, DecisionCard, DecisionCardAttempt];
+export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, EssayQuestion, EssayRecord, DecisionCard, DecisionCardAttempt];

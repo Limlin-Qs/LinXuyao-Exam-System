@@ -376,19 +376,30 @@ backlog → ready → in_progress → review → verified → done
 
 ### TASK-013：建立论文训练与反馈流程
 
-- 状态：`backlog`
+- 状态：`in_progress`（工作流与真题入库已完成并通过验证；待用户实际完成限时全文）
 - 优先级：P1
 - 目标版本：v0.4
 
 当前素材进度：已归档 1/8 个主题提纲——《AI 辅助开发论文提纲 v1.0》。该提纲结构已完成，真实项目事实与量化指标尚未核验，不等同于完成限时全文。
 
+#### 实现说明（2026-10-10）
+
+- 数据模型：`essay_questions`（论题标题、套题标识 setKey/year/session/orderIndex、背景、写作要求 requirementsJson、参考提纲 outlineJson、满分/限时、source/aiGenerated/verifiedAt 准入闸门、ownerId）与 `essay_records`（不可变快照 snapshotJson、草稿 draft、提交正文 content、wordCount、逐条自评 selfCheckJson、selfScore、AI 反馈 aiFeedback、status、attemptNumber/version、startedAt/submittedAt/reviewedAt/usedSeconds）。
+- 后端模块 `backend/src/essays.ts`（Service + Controller + Module，已注册 `AppModule`）；接口：`GET /essays/sets` 套题分组、`GET/POST/PATCH/DELETE /essays`、`POST /essays/:id/start`、`POST /essays/records/:id/{draft,submit,self-review,ai-feedback}`、`GET /essays/records[/:id]`、`POST /essays/verify`。
+- 学习闭环：选论题 → 限时写作（草稿自动保存，服务端按 startedAt 计算用时）→ 提交冻结正文 → 参考提纲解锁 → 逐条自评（不可重复覆盖）→ 可选 AI 点评。
+- 私域与闸门：作答记录按 userId 隔离（越权读写 404）；参考提纲默认隐藏，仅创建者/管理员 `full=true` 或提交后可见；真题（source=real-exam）未核实不得进正式训练池（复用 `common.isCaseExamPoolEligible`）。
+- 反馈口径：AI 反馈覆盖切题、结构、架构术语、项目真实性、方案取舍、效果量化六维 + 字数/用时建议，单独存 `aiFeedback` 并标注模型与生成时间，只点评不改写正文；已存在的 AI 点评不可覆盖。
+- 真题入库：`backend/src/import-real-exam-essays.ts`（`npm run import-real-exam-essays`，幂等，支持 `DRY=1` 预演）解析 2020–2025 下半年共 6 套 24 个论题，全部 `source=real-exam & verifiedAt=null`（待核实）。
+- 前端：`frontend/src/views/EssayWorkspace.vue`（套题列表 → 限时写作 → 自评/AI 点评 → 历史记录），路由 `/essay` 与侧边菜单「论文训练」。
+- 验证：后端 `npx jest` 96/96 通过（含 `essays.spec.ts` 10 项）；前后端 `npm run build` 通过；临时库端到端冒烟通过（登录→套题→开始→草稿→提交→提纲解锁→自评 60/75→核实闸门→demo 用户核实被拒 403）。
+
 #### 验收条件
 
-- [ ] 支持论文题目、提纲、正文、用时和版本记录。
-- [ ] 反馈覆盖切题、结构、架构术语、项目真实性、方案取舍、效果和字数/时间。
-- [ ] AI 修改建议不会覆盖原稿。
-- [ ] 至少准备 8 个常见主题提纲。
-- [ ] 至少完成 4 篇限时完整论文，后续继续累计。
+- [x] 支持论文题目、提纲、正文、用时和版本记录。（essay_questions/essay_records；每次提交一条不可变记录，attemptNumber/version 构成版本历史；usedSeconds 由服务端按 startedAt 计算）
+- [x] 反馈覆盖切题、结构、架构术语、项目真实性、方案取舍、效果和字数/时间。（AI 点评六维评分 + requirements 逐条覆盖判断 + wordTimeAdvice）
+- [x] AI 修改建议不会覆盖原稿。（草稿 draft 与提交正文 content 分离；AI 反馈单独存 aiFeedback，已存在即拒绝覆盖）
+- [x] 至少准备 8 个常见主题提纲。（入库 24 个历年真题论题，22 个含参考提纲/备考提示，全部含写作要求）
+- [ ] 至少完成 4 篇限时完整论文，后续继续累计。（用户执行）
 
 ### TASK-014：建立全真模拟模式
 
@@ -535,6 +546,144 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
 #### ADR 判断
 
 本任务沿用 ADR-0003 的用户隔离、ADR-0004 的历史快照和 ADR-0005 的 AI 边界，不改变系统边界、数据所有权或基础设施选型，当前不新增 ADR。若后续决定把案例错因统一进通用学习事件模型，或引入 AI 点评版本表，再单独形成 ADR。
+
+### TASK-019：题目导入模板与题目导出闭环
+
+- 状态：`review`（后端 73 项测试与前后端构建通过，浏览器端人工联调待执行）
+- 优先级：P2
+- 目标版本：v0.3 维护版
+- 关联：TASK-001（资产迁移导入）、ADR-0003（所有权与可见性）
+
+#### 背景
+
+题目管理已有 TXT/JSON 粘贴式批量导入，但格式规则只写在弹窗一行提示里，用户不照示例写基本必解析失败；同时没有题目级导出，私有题库无法备份、跨环境迁移或"导出→人工纠错→回灌"。既有的 `npm run backup` 是整库 SQLite 备份（运维级），不解决单题库粒度的需求。
+
+#### 目标
+
+1. 导入弹窗提供与后端解析规则严格一致的 TXT / JSON 模板示例下载（前端 Blob 生成，无新接口）。
+2. 新增题目导出接口 `GET /banks/:id/export?format=json|txt`：JSON 为无损格式（题型/难度/标签/AI 生成标识），可直接回灌 import；TXT 与导入解析规则互逆（判断题可还原，难度/标签/填空题型为已知损失）。
+3. 导入接口收敛为 DTO + class-validator（`format` 枚举、`content` 上限 200 万字符），并增加单次导入 ≤1000 题、单库导出 ≤5000 题的上限。
+4. 导出按读操作鉴权（ADR-0003）：所有者/管理员/共享库读者可导出；导入仍按写操作鉴权（仅所有者/管理员）。
+
+#### 实现说明（2026-10-10）
+
+- 后端 `banks.ts`：`ImportQuestionsDto`、`exportQuestions`（含 `exportTxtQuestions` 序列化）、导入/导出数量上限；前端 `Questions.vue`：导入弹窗"下载模板示例"按钮、工具栏"导出题目"下拉（JSON/TXT）。
+- 顺手修复同根因缺陷：`parseTxtQuestions` 的判断/简答题推断分支是死代码（`cur.type` 初始化恒为 `single`，`else if (!cur.type)` 永不触发），无选项题此前一律导入为单选。修复后按答案文本推断判断题，其余归简答，TXT 导入与导出语义对齐。
+
+#### 验收条件
+
+- [x] TXT/JSON 模板示例可直接下载，内容能被 import 接口原样解析。
+- [x] JSON 导出 → 新库导入 round-trip：题干/题型/难度/标签/选项/答案/解析全部还原。
+- [x] TXT 导出 → 导入 round-trip：题干/选项/答案/解析还原，选择题与判断题题型还原。
+- [x] 越权拦截：非所有者导入他人私有库 403；非可见用户导出私有库 404；共享库读者可导出。
+- [x] 上限：单次导入 >1000 题拒绝且不落库；单库 >5000 题拒绝导出并提示拆分（管理员同样受限）。
+- [x] 后端 Jest 73/73 通过（新增 `banks-import-export.spec.ts` 8 项）；前后端 `npm run build` 通过。
+- [ ] 浏览器 GUI 人工联调（模板下载文件内容、导出文件落盘、共享库导出入口）。
+
+#### 风险
+
+- TXT 格式本质有损：不保留难度/标签，填空题导出再导入会退化为简答题；界面已引导 JSON 为推荐格式。
+- 历史上经 TXT 导入的无选项题已落库为 `single`，本次修复只影响后续导入，不回溯改数据。
+- 导出的 AI 生成题回灌后 `source` 变为 `import`、确认状态清零，进入正式卷需重新人工确认（符合 AI 内容确认闸门约束）。
+
+#### ADR 判断
+
+沿用 ADR-0003 所有权/共享只读边界与 AGENTS.md 输入上限约束，未改变系统边界、数据所有权或数据格式，不新增 ADR。
+
+### TASK-020：历年真题入库（系统架构设计师）与导入来源闸门
+
+- 状态：`in_progress`（来源闸门与 3 套综合知识真题已入库并通过 96/96 测试 + 前后端 build；案例分析与论文真题已扩展入库；4 套中 2024 上（用户淘宝纸质版，自行用导入弹窗入库）与 2026 上（仓库无真题仅有模拟卷，未知）仍在等用户处理；逐题人工核实待用户在"快审真题"中执行）
+- 优先级：P1（直接服务备考：真题练习与薄弱域校准）
+- 目标版本：v0.3 维护版
+- 关联：TASK-002（知识地图与来源可信状态）、TASK-008（案例分析训练）、TASK-013（论文训练）、TASK-014（全真模拟只用已确认来源）、`backend/src/common.ts`（真题闸门 `isExamPoolEligible` / `isCaseExamPoolEligible`）、ADR-0003（所有权/私有）
+
+#### 背景
+
+用户需要把 **2026 上半年、2025 全年（上/下）、2024 下半年** 共 4 套「国家软考·系统架构设计师」真题放入系统练习。软考官方不公布标准答案，网上流传的均为回忆版，题面与答案都需人工核对。系统此前已建立"真题闸门"：
+
+- 未核实真题（`source=real-exam` 且 `verifiedAt` 为空）不进正式组卷与押题（`exams.ts` / `ai.ts` 共用 `isExamPoolEligible`）；
+- 练习与复习不受限（用户 2026-10-10 确认保持现状：真题练习中答错照常进入错题本与掌握度/热度统计）。
+
+#### 已识别缺口与修复（2026-10-10）
+
+导入接口 `parseImport` 此前把 `source` 硬编码为 `import`，真题经导入后会被当作普通题、**绕过闸门直接可进正式卷**。本次修复：
+
+1. `ImportQuestionsDto` 增加可选 `source`（`@IsIn(['import','real-exam'])`）；解析时对来源做白名单归一化，服务层再兜底：非白名单一律回退 `import`（防止绕过 DTO 校验伪造来源）。
+2. 导入一律不写 `verifiedAt`：真题入库即"未核实"，须人工核实后才可进正式卷/押题。
+3. JSON 题内显式 `source` 优先于弹窗选择，保证真题库「导出→回灌」后仍保持 `real-exam` 受闸门约束。
+4. 前端导入弹窗新增"题目来源：普通题 / 真题（未核实）"；题目管理页已有"真题·待核实/已核实"筛选与"快审真题"入口，可直接用于人工核实。
+
+#### 真题清洗与入库（2026-10-10）
+
+源文件（gitignored `backend/data/real-exams-source/`）：
+- 2024 上半年-综合知识.md / 2024 下半年-综合知识.md / 2025 上半年-综合知识.md / 2025 下半年-综合知识.md（4 份均来自 GitHub `YoungHong1992/ruankao-senior-architecture-designer` 清洗版，CC BY-SA 4.0；真题版权归原出题方，仅个人备考使用）
+- `case/2020h2.md`–`case/2025h2.md`（案例分析 6 份）、`essay/2020h2.md`–`essay/2025h2.md`（论文 6 份），同一仓库清洗版；均按 ASCII 文件名保存以规避 PowerShell 中文编码问题
+- 2024 上半年 MD 暂未入系统（用户用淘宝纸质版自行通过导入弹窗入库，弹窗已支持"真题"来源）
+- 2026 上半年两仓库均无真题，仅有"2026 模拟卷"（明确 mock 标注，不可当真题入）
+
+新增脚本 `backend/src/import-real-exams.ts`（`npm run import-real-exams`）：解析 Markdown → 结构化题目 → 直接 TypeORM 写库。覆盖两种共享题干格式：
+- `## 第N-M题` + `### 第N题` 子节（2025 上下）
+- `## 第N题` 主题干 + `## 第N+1题` 仅"第X题选项："（2024 下）
+
+入库后产物（2026-10-10 实测）：
+- 3 题库 / 各 75 题 / 共 225 题，全部 `source=real-exam`、`verifiedAt=null` → 受闸门约束（`isExamPoolEligible=false`）
+- `visibility=private`（不共享/不发布，符合 ADR-0003 与个人备考用途）
+- 题库题数自动同步（`bank.questionCount`）
+
+特殊处理：
+- 2025 下第 59 题有 5 选项（A-E 内聚类型）；已修正选项正则 `[A-Z]` 并补登第 5 选项
+- 2024 下第 6/11/13/33/65 主题干题解析后 stem 不含"第N题选项："标记；8 道"仅选项"跟随题（7/8/9/10/12/14/34/66）共用上题题干，content 加 "（与上题共用题干）" 标记
+
+#### 案例分析与论文真题入库（2026-10-10）
+
+用户 2026-10-10 确认扩展三科入库：案例分析 6 套（2020–2025 下半年）、论文 6 套（同期）。软考三科题面/答案均为回忆版，故一并纳入真题闸门。
+
+**准入闸门统一口径**：
+- 新增 `common.isCaseExamPoolEligible`，与 `isExamPoolEligible` 严格同构（非 AI 题，或 AI 题已确认，或真题已核实 `verifiedAt` 非空）。
+- `CaseQuestion` 增加 `verifiedAt` 字段（`source` 原已存在，`@IsIn` 增补 `real-exam`）；`cases.ts` 新增 `POST /cases/verify` 批量核实、`list` 支持 `source`/`verified` 过滤并逐条返回 `poolEligible`；`cases-real-exam-gate.spec.ts` 5 项测试。
+- `EssayQuestion` 同为 `source/aiGenerated/verifiedAt` 口径，`essays.ts` 提供 `POST /essays/verify`。
+- 当前案例/论文题均**不参与**综合知识组卷与押题（`exams.ts`/`ai.ts` 仅查 `Question` 表）；闸门为未来「案例/论文抽取」预留统一接口，并支撑列表标注「真题·待核实/已核实」。
+
+**案例入库**：`backend/src/import-real-exam-cases.ts`（`npm run import-real-exam-cases`，幂等，`DRY=1` 预演）。一试题一案例题，解析出背景 + 子问题（题干、满分、参考得分点）。适配三种源格式变体：`### 问题`+`#### 问题N（X分）`（2020/2021/2025）、`### 问题 N（X分）` 独立节（2024）、`#### 参考答案` 内嵌于子问题节区（2022/2023）；答案块支持 `#### 问题N` 与 `【问题N】` 两种标记。实测入库 **30 道**（6 套 × 5 试题），子问题 94 个、其中 93 个含参考得分点（2023 下试题一问题1 原题答案在图中、无文字，忠实留空），全部 `source=real-exam & verifiedAt=null`。
+
+**论文入库**：`backend/src/import-real-exam-essays.ts`（`npm run import-real-exam-essays`，幂等，`DRY=1` 预演）。一论题一题，同年场次共享 `setKey`（用于「四选一」套题分组）；解析写作要求（有序列表）与参考提纲（`#### 对应要求N` 或有序列表两种变体）。实测入库 **24 个论题**（6 套 × 4），全部含写作要求、22 个含参考提纲（2021 下试题三/四 源文件「备考提示」为空），全部 `source=real-exam & verifiedAt=null`。
+
+**附带修复**：`GET /cases` 原用 `ParseIntPipe({optional:true})` 解析分页，在「仅传 pageSize 不传 page」时误报 400；已改为手动收敛（`Number(x) || 默认`），并统一上限，消除该既有隐患。
+
+#### 入库后流程（用户执行）
+
+1. 在题目管理页"快审真题"逐题核对题面与答案（题目管理页已支持按"真题·待核实"筛选 + 行内"核实"按钮 → 写 `verifiedAt` → 题转为"已核实"）。
+2. 已核实真题方可进入正式模拟卷与押题；练习随时可用（不受闸门约束）。
+3. 整套"已核实"后可考虑"导出 → JSON 备份"（TASK-019 已支持 JSON 无损 round-trip）。
+
+#### 验收条件
+
+- [x] 导入支持 `source=real-exam`：未核实真题不进正式卷/押题，练习不受限（`banks-import-export.spec.ts` 新增 2 项 + 既有 `real-exam-gate.spec.ts` 6 项）。
+- [x] 来源白名单：DTO 拒绝非法来源，服务层兜底回退 `import`。
+- [x] 真题解析脚本支持 2025 风格共享题干（`###` 子节）与 2024 风格"仅选项"跟随题。
+- [x] 3 套综合知识真题（2024 下/2025 上/2025 下）共 225 题入库，5 选项题修正，全部 `source=real-exam & verifiedAt=null`（DB 校验通过）。
+- [x] 案例分析 6 套（2020–2025 下）共 30 道试题入库，适配三种源格式变体，全部 `source=real-exam & verifiedAt=null`。
+- [x] 论文 6 套（2020–2025 下）共 24 个论题入库，共享 setKey 支持「四选一」，全部 `source=real-exam & verifiedAt=null`。
+- [x] 案例/论文准入闸门与综合知识同口径（`isCaseExamPoolEligible`；`POST /cases/verify`、`POST /essays/verify`；列表返回 `poolEligible`）。
+- [x] 后端 Jest 96/96 通过；前后端 `npm run build` 通过；临时库端到端冒烟通过。
+- [ ] 2024 上半年真题入库（用户用纸质版 + 导入弹窗"真题"来源）。
+- [ ] 2026 上半年真题（如仓库后续更新或用户提供则补登）。
+- [ ] 综合知识 4 套真题逐题人工核实（用户在"快审真题"中执行；练习不阻塞，正式卷/押题依赖此项）。
+- [ ] 案例/论文真题人工核实（用户在案例/论文列表按「真题·待核实」核对后走核实接口）。
+
+#### 待用户确认
+
+- 2024 上半年：用纸质版自行通过导入弹窗（已支持"真题"来源），不再走脚本。
+- 2026 上半年：当前仓库无真题，可等待仓库更新或自行提供原文（PDF/复制全文）。
+
+#### 风险
+
+- 真题答案未经核实前不可用于正式卷；练习中出现的错误答案会进入错题本与掌握度统计（用户已确认接受）。
+- 版权：真题版权归官方/出版方，仅作个人备考使用，不入共享题库（`visibility=private`），不对外发布；源 Markdown 已在 `.gitignore` 覆盖范围（`backend/data/` 与 `.tmp-*/`）内。
+
+#### ADR 判断
+
+沿用真题闸门（`isExamPoolEligible`）、ADR-0003 所有权/私有边界与 AGENTS.md 输入上限；未改变系统边界、数据所有权或基础设施，不新增 ADR。
 
 ## 9. 考试前明确不做
 

@@ -16,7 +16,7 @@
 └──────────────────────────┬──────────────────────────────────┘
                            │ TypeORM
 ┌──────────────────────────▼──────────────────────────────────┐
-│  SQLite（开发） / MySQL、PostgreSQL（生产，切换 driver 即可）  │
+│  SQLite（仅本地开发/演示） / PostgreSQL（生产，见 ADR-0002）    │
 │  users · question_banks · questions · practice_* · exams_*   │
 │  wrong_questions · review_logs · question_stats · ai_* · kb_* │
 └─────────────────────────────────────────────────────────────┘
@@ -29,7 +29,7 @@
 | `entities.ts` | 全部 ORM 实体（数据模型落地） |
 | `common.ts` | JWT 守卫、角色守卫、判分引擎、间隔重复调度、AI 客户端、热度计算 |
 | `auth.ts` | 注册 / 登录 / 当前用户 |
-| `banks.ts` | 题库与题目 CRUD、TXT/JSON 批量导入解析 |
+| `banks.ts` | 题库与题目 CRUD、TXT/JSON 批量导入解析（DTO 校验 + 数量上限）、题目导出（JSON 无损 / TXT 与导入互逆） |
 | `practice.ts` | 练习会话、即时判分、结果落库 |
 | `exams.ts` | 组卷（按题型随机）、考试计时、交卷评分 |
 | `review.ts` | 错题本、SM-2 间隔重复调度 |
@@ -116,9 +116,10 @@ erDiagram
 
 ## 6. 生产化建议
 
-1. **换数据库**：`npm i mysql2`（或 `pg`），在 `app.module.ts` 将 `type: 'better-sqlite3'` 改为 `mysql/postgres`，同步 `.env` 配置。
-2. **关闭自动建表**：将 `synchronize: true` 改为 `false`，用 TypeORM Migration 管理表结构。
-3. **密钥与安全**：生产更换 `JWT_SECRET`；`ai_configs.apiKey` 建议加密存储（AES-256）。
-4. **AI Key 安全**：当前 API Key 仅存库且不回传明文（`apiKeySet` 仅标记是否已设置），可进一步做管理员专属权限。
-5. **部署**：`npm run build` 产出 `dist`，前端 `npm run build` 产出 `dist`，Nginx 反向代理 + HTTPS。
-6. **分页与索引**：`practice_answers`、`review_logs` 增长快，生产建议按月归档并加索引。
+1. **迁移 PostgreSQL**（ADR-0002：SQLite 仅限本地开发/演示，生产不使用 MySQL）：安装 `pg`，在 `app.module.ts` 增加按环境加载的数据源，`type` 改为 `postgres` 并由 `.env` 提供连接参数。这不是“改一行 driver”即可完成——需同时验证类型差异（`datetime`/`text`/JSON 字段）、建立迁移脚本并完成已有数据搬迁。
+2. **建立迁移体系并关闭自动建表**：`npm run migration:generate` 建立初始迁移（覆盖空库初始化与已有数据升级两条路径），生产强制 `synchronize: false`；迁移与实体变更同步交付。
+3. **备份**：PostgreSQL 配置定期备份（pg_dump 定时任务或托管服务自动备份）；当前 SQLite 阶段仅有 `npm run backup` 手动脚本，无定时策略。
+4. **密钥与安全**：生产更换 `JWT_SECRET`；`ai_configs.apiKey` 目前为明文列，生产前加密存储（AES-256）或改用服务端秘密存储。
+5. **AI Key 安全**：当前 API Key 仅存库且不回传明文（`apiKeySet` 仅标记是否已设置），可进一步做管理员专属权限。
+6. **部署**：`npm run build` 产出 `dist`，前端 `npm run build` 产出 `dist`，Nginx 反向代理 + HTTPS。
+7. **分页与索引**：`practice_answers`、`review_logs` 增长快，生产建议按月归档并加索引。

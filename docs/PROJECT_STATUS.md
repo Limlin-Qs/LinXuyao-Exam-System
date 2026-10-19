@@ -1,6 +1,6 @@
 # 琳煦垚考试测评系统 — 项目状态盘点表
 
-> 最后盘点时间：2026-09-11　｜　版本：v0.1.0 (MVP)　｜　许可证：MIT
+> 最后盘点时间：2026-10-10　｜　版本：v0.1.0 (MVP)　｜　许可证：MIT
 > 本文档是**动态进度账本**，每完成一个里程碑在此更新；README 是静态介绍文档，两者不冲突。
 
 ---
@@ -14,21 +14,22 @@
 | 技术栈 | 后端 NestJS + TypeORM + SQLite（better-sqlite3）；前端 Vue3 + Vite + Element Plus + Pinia |
 | 服务端口 | 后端 `:3000`（`/api`），前端 `:5173`（代理转发） |
 | 运行状态 | ✅ 后端运行中　✅ 前端运行中 |
-| 内置账号 | `admin/admin123`（管理员）、`demo/demo123`（普通用户） |
+| 内置账号 | `admin`（管理员）、`demo`（普通用户）；密码由 `INIT_ADMIN_PASSWORD` / `INIT_DEMO_PASSWORD` 环境变量设置（backend/.env），无默认密码 |
 
-## 2. 后端模块清单（backend/src，15 文件 + 测试/脚本）
+## 2. 后端模块清单（backend/src，16 文件 + 测试/脚本）
 
 | 文件 | 职责 | 状态 |
 |---|---|---|
 | `main.ts` | 应用入口、全局前缀 `/api`、CORS、静态目录 | ✅ 已验证 |
 | `app.module.ts` | 模块装配、TypeORM 连接、实体注册、数据初始化 | ✅ 已验证 |
-| `entities.ts` | 全部数据实体（`Question.verifiedAt`、`DecisionCard.verifiedAt` 人工确认字段） | ✅ 已完成 |
-| `common.ts` | JWT 策略、角色守卫、热度计算、答题结果统一落库 | ✅ 已验证 |
+| `entities.ts` | 全部数据实体（22 张表；`Question.verifiedAt`、`CaseQuestion.verifiedAt`、`EssayQuestion.verifiedAt`、`DecisionCard.verifiedAt` 人工确认字段） | ✅ 已完成 |
+| `common.ts` | JWT 策略、角色守卫、热度计算、答题结果统一落库、真题准入闸门（`isExamPoolEligible` / `isCaseExamPoolEligible`，同口径） | ✅ 已验证 |
 | `auth.ts` | 注册/登录/资料，JWT 签发 | ✅ 已验证 |
-| `banks.ts` | 题库 CRUD + 导入 + AI 题人工确认（行内/批量 `verify`） | ✅ 已验证 |
+| `banks.ts` | 题库 CRUD + 导入（DTO 校验 + 上限 + 来源白名单：普通 `import` / 真题 `real-exam`，TASK-020）+ 题目导出（JSON 无损 / TXT 互逆，TASK-019）+ AI 题人工确认（行内/批量 `verify`） | ✅ 已验证 |
 | `practice.ts` | 练习会话（随机/顺序/错题/背题）+ 交卷判分 | ✅ 已验证 |
 | `exams.ts` | 组卷（仅「非 AI 题 + 已确认 AI 题」）、计时、交卷评分、历史 | ✅ 已验证 |
-| `cases.ts` | 案例题作答→复盘→AI 分析；个人历史、错因聚合、二刷与仪表盘提醒 | 🧪 TASK-018 已实现，待重启后人工联调 |
+| `cases.ts` | 案例题作答→复盘→AI 分析；个人历史、错因聚合、二刷与仪表盘提醒；真题准入闸门（`POST /cases/verify`、`list` 支持 `source`/`verified` 过滤并返回 `poolEligible`） | 🧪 TASK-018 已实现，待重启后人工联调；闸门 5 项测试通过 |
+| `essays.ts` | 论文训练（TASK-013）：套题分组、限时写作、草稿/提交冻结、逐条自评、AI 六维点评、版本历史、真题准入闸门 | ✅ 已验证（10 项测试 + 端到端冒烟） |
 | `cards.ts` | 架构决策训练卡：作答→揭示→复盘闭环，verifiedAt 人工确认门，私有隔离 | ✅ 已验证（TASK-009） |
 | `review.ts` | 错题本、SM-2 间隔重复调度、复习日志 | ✅ 已验证 |
 | `stats.ts` | 仪表盘统计、按题库热度统计 | ✅ 已验证 |
@@ -40,7 +41,7 @@
 | `backup.ts`（脚本） | TASK-015 在线备份 + 恢复校验（自动脱敏 AI Key，附 .json 清单） | ✅ 恢复演练通过 |
 | `migrate-assets.ts`（脚本） | TASK-001 飞书学习资产迁移入库（AI 生成内容带待核实标注） | ✅ 已执行 |
 
-## 3. 前端模块清单（frontend/src，13 页面 + 6 核心文件）
+## 3. 前端模块清单（frontend/src，15 页面 + 6 核心文件）
 
 | 文件 | 职责 | 状态 |
 |---|---|---|
@@ -49,7 +50,7 @@
 | `views/Layout.vue` | 侧边导航 + 顶栏布局 | ✅ 已验证 |
 | `views/Dashboard.vue` | 仪表盘（统计卡片 + 知识域掌握度 + 近 7 天趋势 + 近期记录） | ✅ 已验证 |
 | `views/Banks.vue` | 题库列表/新建/删除 | ✅ 已验证 |
-| `views/Questions.vue` | 题目管理 + 导入 + AI 题确认工作流（快审/筛选/批量确认/统计条） | ✅ 已验证 |
+| `views/Questions.vue` | 题目管理 + 导入（模板示例下载 + 来源选择：普通/真题）+ 题目导出 + AI 题/真题确认工作流（快审/筛选/批量确认/统计条） | ✅ 已验证 |
 | `views/QuestionPlayer.vue` | 答题播放器（练习/考试共用，含计时） | ✅ 已验证 |
 | `views/Practice.vue` | 练习配置 + 结果页 | ✅ 已验证 |
 | `views/Exams.vue` | 考试列表/创建/作答/成绩 | ✅ 已验证 |
@@ -58,8 +59,10 @@
 | `views/AiPanel.vue` | AI 助手（单题讲解/AI 出题/押题分析） | ✅ 已验证 |
 | `views/KnowledgeBase.vue` | 知识库文档管理 + 检索 | ✅ 已验证 |
 | `views/CardTrainer.vue` | 架构决策训练卡：列表/批量确认/作答→揭示→复盘/自建卡（TASK-009） | ✅ 已验证 |
+| `views/CaseWorkspace.vue` | 案例分析工作区：限时作答/得分点复盘/遗漏类型/AI 分析/二刷历史（TASK-008/018） | ✅ 已验证（TASK-008 联调） |
+| `views/EssayWorkspace.vue` | 论文训练工作台：套题列表/限时写作/草稿自动保存/提交冻结/提纲解锁/逐条自评/AI 六维点评/历史记录（TASK-013） | ✅ 已验证（构建 + 端到端冒烟） |
 
-## 4. 数据库表清单（18 张）
+## 4. 数据库表清单（22 张）
 
 | 表 | 实体 | 用途 | 押题/远期价值 |
 |---|---|---|---|
@@ -73,6 +76,8 @@
 | `exams` / `exam_papers` / `exam_records` | Exam/Paper/Record | 考试组卷、试卷、成绩 | `predicted` 标记押题卷 |
 | `ai_configs` / `ai_jobs` | AiConfig/AiJob | AI 配置与异步任务 | ⭐ RAG/押题任务扩展 |
 | `kb_documents` / `kb_chunks` / `kb_vectors` | KbDocument/Chunk/Vector | 知识库分块与向量 | ⭐ RAG 接入点 |
+| `case_questions` / `case_records` | CaseQuestion/CaseRecord | 案例题（背景+子问题+参考得分点）与作答复盘（TASK-008；真题闸门 `verifiedAt`） | 案例训练数据 |
+| `essay_questions` / `essay_records` | EssayQuestion/EssayRecord | 论文题（论题+写作要求+参考提纲）与不可变作答记录（TASK-013；真题闸门 `verifiedAt`） | 论文训练数据 |
 | `decision_cards` / `decision_card_attempts` | DecisionCard/Attempt | 架构决策训练卡与作答复盘（TASK-009，私有） | 决策能力训练数据 |
 
 ## 5. 已验证的功能链路（端到端实测）
@@ -88,7 +93,12 @@
 - [x] 案例分析工作区（TASK-008 联调实测）：限时作答/服务端计时/到时自动提交 → 得分点勾选复盘 + 遗漏类型 → AI 分析独立页（mock 验证）→ 二刷 attemptNumber 与历史比较
 - [x] 学习仪表盘改版（TASK-007 联调实测）：`GET /api/stats/domains` 按知识域（tags[0] 口径）输出个人掌握度（练习+考试快照重算，待判不计入判分率）/覆盖率/复发/到期/交互热度（站内口径，与掌握度分开命名）；近 7 天趋势 + 累计（样本量随行）；仪表盘薄弱域排序展示 → “练此域”携带 `?domain=` 直达练习（`POST /api/practice/start` 支持 domain 筛选并收敛为 DTO + class-validator）→ 提交后统计实时回写；“去复习”按到期数禁用/跳转
 - [x] 架构决策训练卡闭环（TASK-009 联调实测）：ADR 首批 13 张草稿入库 → 所有者核对（草稿全文可见）→ 批量人工确认 → 作答（选方案+写理由，作答前服务端剥离答案字段）→ 揭示决策/取舍/重新评估条件 → 遗漏类型复盘（仅一次）→ 二刷对比一致性；未确认卡不可作答，跨用户访问一律 404
-- [x] 后端 `npm run build` + 65 个 Jest 测试通过；前端 `npm run build` 通过
+- [x] 后端 `npm run build` + Jest 测试通过（2026-10-10：96 项，含 TASK-019 导入/导出用例、TASK-020 真题来源导入用例、案例/论文真题闸门用例与 `essays.spec.ts` 10 项）；前端 `npm run build` 通过
+- [x] 题目导入来源闸门（TASK-020，2026-10-10）：导入可选 `source=import|real-exam`，来源白名单归一化（非法回退 `import`），导入一律不写 `verifiedAt`；未核实真题不进正式组卷/押题、练习不受限（`banks-import-export.spec.ts` 2 项 + `real-exam-gate.spec.ts` 6 项）
+- [x] 案例/论文真题入库（TASK-020 扩展，2026-10-10）：案例分析 6 套（2020–2025 下，30 道试题/94 子问）与论文 6 套（24 论题）解析入库，全部 `source=real-exam & verifiedAt=null`；案例闸门 `isCaseExamPoolEligible` + `POST /cases/verify` + `list` 过滤（`cases-real-exam-gate.spec.ts` 5 项）；论文模块 `essays.ts` 端到端冒烟通过（含 403 越权拒绝）
+- [x] 论文训练工作流（TASK-013，2026-10-10）：套题分组 → 限时写作（服务端计时、草稿自动保存）→ 提交冻结 → 提纲解锁 → 逐条自评（不可重复覆盖）→ AI 六维点评（不覆盖原稿）；作答记录按用户隔离
+- [x] 真题解析与入库脚本（TASK-020，2026-10-10）：`backend/src/import-real-exams.ts`（`npm run import-real-exams`）支持 2025 风格共享题干（`###` 子节）与 2024 风格"仅选项"跟随题；3 套真题（2024 下/2025 上/2025 下）共 225 题入库（来源 GitHub `YoungHong1992/ruankao-senior-architecture-designer` 清洗版，CC BY-SA 4.0）；5 选项题修正（2025 下第 59 题）；源 MD 在 `backend/data/real-exams-source/`（`.gitignore`）；2024 上半年（用户淘宝纸质版，自行走导入弹窗）与 2026 上半年（仓库无真题仅有模拟卷）待用户处理；逐题人工核实待用户在"快审真题"中执行
+- [x] 题目导入/导出闭环（TASK-019，2026-10-10 自动化验证，浏览器 GUI 人工联调待执行）：TXT/JSON 模板示例下载 → 粘贴导入；JSON 导出 → 回灌导入 round-trip 字段无损；TXT 导出与导入解析互逆；非所有者导入 403 / 不可见库导出 404 / 共享库读者可导出；单次导入 ≤1000 题、单库导出 ≤5000 题；顺手修复 TXT 导入判断/简答题推断死代码（此前无选项题一律误判为单选）
 - [x] 浏览器 GUI 实测确认工作流（统计联动、快审对话框、状态筛选、批量确认）
 - [x] Vite 代理 → 后端全链路联通
 
@@ -97,7 +107,9 @@
 | 优先级 | 事项 | 说明 |
 |---|---|---|
 | P0 | TASK-006 用户执行基线测评 | 综合知识与首篇论文提纲已完成；还需完成至少 2 道案例并落实薄弱域复习日期（详见 docs/TASKS.md） |
+| P0 | 案例/论文真题人工核实 | 30 道案例 + 24 个论文论题均为 `source=real-exam & verifiedAt=null`；在案例/论文列表按「真题·待核实」核对后调 `POST /cases/verify`、`POST /essays/verify`（练习不阻塞） |
 | P1 | TASK-018 案例历史详情与案例错因本 | 四阶段已实现：历史详情、流程续接、错因聚合/二刷、仪表盘提醒；待重启后端完成人工联调 |
+| P1 | TASK-013 完成限时全文 | 论文工作流（写作/自评/AI 点评/版本历史）已上线，待用户完成至少 4 篇 120 分钟限时全文 |
 | P1 | 真实向量检索 | 本地 `kb_vectors` 已建表，需接 embedding API 并实现余弦相似度 |
 | P1 | 数据可视化（进阶） | 知识点掌握雷达图等；近 7 天趋势与薄弱域表已在 TASK-007 以纯 CSS 落地，暂不引入 ECharts |
 | P2 | 多用户数据隔离完善 | 目前全局题库 + 个人错题；可扩展"共享题库"协作 |
@@ -116,6 +128,9 @@
 8. 案例题超时提交服务端仍接受且不标记超时（用时如实记录）；正式的截止强制与超时标记留给 v0.4 全真模拟（TASK-014）。
 9. 案例复盘分数服务端无 @Max 上限（前端输入框已按子题上限约束）；案例作答页置于后台标签页时倒计时受浏览器节流变慢（服务端用时不受影响）。
 10. 决策训练卡的人工确认动作对所有者展示答案（核对必需，确认弹窗已提示会影响首次盲测）；训练卡为纯私有数据，无共享机制（MVP 设计）。
+11. TXT 题目导出为有损格式：不保留难度/标签，填空题再导入会退化为简答题（界面已引导 JSON 为推荐格式）。回灌导入的来源：JSON 题内 `source` 优先（`real-exam` 真题保持受闸门约束），无来源标记的题（TXT 导入、AI 生成题）回退为 `import`；导入一律不写 `verifiedAt`，AI 生成题与真题均需重新人工确认/核实才可进正式卷（TASK-020）。
+12. 论文训练（TASK-013）：参考提纲默认隐藏、提交后可见（与案例「得分点」同口径）；论文为主观题，系统只提供写作要求/提纲/AI 点评，**不产生权威分数**，自评分为用户主观填写；AI 点评单独存储且不可覆盖，只点评不改写正文。当前 24 个真题论题均为回忆版、`verifiedAt=null`，人工核实前仅作练习材料。
+13. 案例/论文真题当前不参与综合知识组卷与押题（`exams.ts`/`ai.ts` 仅查 `Question` 表）；`isCaseExamPoolEligible` 闸门为未来「案例/论文抽取进正式训练池」预留统一接口，现用于列表标注与准入判定。
 
 ## 8. 下一步建议
 
@@ -123,4 +138,6 @@
 2. **TASK-009 实际训练**：13 张 ADR 训练卡已于 2026-09-11 全部人工确认；下一步按“先作答理由→揭示取舍→遗漏复盘→二刷”完成实际训练，并确认能够脱离 AI 解释关键决策。
 3. 仪表盘已可按薄弱域直达练习/复习（TASK-007）；下一步按建议日程执行 SM-2 复习并观察趋势，再按需启动 v0.4 全真模拟（TASK-014）。
 4. **人工验收 TASK-018**：重启后端后，从仪表盘依次核对待复盘入口、历史继续复盘、已有/缺失 AI 点评、遗漏类型筛选、案例错因本和二刷链路；通过后把任务从 `review` 调整为 `verified`。
-5. 最后按需做部署（Docker），把系统交给真实用户使用。
+5. **核实案例/论文真题**：在案例/论文列表按「真题·待核实」逐条核对题面与参考要点，核实后调用 `POST /cases/verify`、`POST /essays/verify`；核实前仅作练习材料（练习不阻塞）。
+6. **试用论文工作流（TASK-013）**：从「论文训练」选一年论题限时写作 → 提交 → 对照参考提纲逐条自评 → 可选 AI 点评；目标累计 4 篇 120 分钟限时全文。
+7. 最后按需做部署（Docker），把系统交给真实用户使用。

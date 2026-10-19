@@ -32,14 +32,52 @@ const sample = [
   { type: 'essay', content: '什么是索引？为什么索引能加快查询但会降低写入性能？', options: [], answer: '索引是一种帮助数据库快速定位数据的数据结构（如 B+ 树）。加快查询：减少扫描数据量；降低写入：插入/更新需同步维护索引。', analysis: '结合 B+ 树结构特点与写放大说明。', tags: ['数据库', '索引'] },
 ];
 
+/** 加载 backend/.env（手工解析，不引入新依赖） */
+function loadLocalEnv(): void {
+  try {
+    const envPath = require('path').join(__dirname, '..', '.env');
+    for (const line of require('fs').readFileSync(envPath, 'utf8').split(/
+?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim();
+    }
+  } catch { /* 没有 .env 就用当前环境变量 */ }
+}
+
+/** 种子密码：优先 INIT_*_PASSWORD 环境变量；未设置时为新安装生成随机密码并一次性提示。
+ *  系统永远没有"默认密码"——admin123 这类固定值已彻底移除。 */
+function seedPassword(envName: string, label: string): string {
+  const fromEnv = (process.env[envName] || '').trim();
+  if (fromEnv) return fromEnv;
+  const random: string = require('crypto').randomBytes(18).toString('base64url');
+  console.warn(`[seed] 未设置 ${envName}，已为 ${label} 生成随机密码（仅显示这一次，请存入密码管理器）: ${random}`);
+  return random;
+}
+
 async function main() {
+  loadLocalEnv();
   await ds.initialize();
-  // 管理员
+  // 管理员/演示用户：密码来自 INIT_ADMIN_PASSWORD / INIT_DEMO_PASSWORD（backend/.env）
   let admin = await ds.getRepository(User).findOneBy({ username: 'admin' });
+  const hasEnv = !!(process.env.INIT_ADMIN_PASSWORD || process.env.INIT_DEMO_PASSWORD);
   if (!admin) {
-    admin = await ds.getRepository(User).save({ username: 'admin', password: bcrypt.hashSync('admin123', 10), nickname: '管理员', role: 'admin' });
-    await ds.getRepository(User).save({ username: 'demo', password: bcrypt.hashSync('demo123', 10), nickname: '演示用户', role: 'user' });
-    console.log('已创建账号: admin/admin123, demo/demo123');
+    const adminPw = seedPassword('INIT_ADMIN_PASSWORD', 'admin');
+    const demoPw = seedPassword('INIT_DEMO_PASSWORD', 'demo');
+    admin = await ds.getRepository(User).save({ username: 'admin', password: bcrypt.hashSync(adminPw, 10), nickname: '管理员', role: 'admin' });
+    await ds.getRepository(User).save({ username: 'demo', password: bcrypt.hashSync(demoPw, 10), nickname: '演示用户', role: 'user' });
+    console.log('已创建账号: admin / demo（密码=INIT_*_PASSWORD；未设置时见上方随机生成提示）');
+  } else if (hasEnv) {
+    // 轮换：显式设置环境变量时，同步更新存量账号密码（默认密码不复活）
+    const adminPw = seedPassword('INIT_ADMIN_PASSWORD', 'admin');
+    const demoPw = seedPassword('INIT_DEMO_PASSWORD', 'demo');
+    admin.password = bcrypt.hashSync(adminPw, 10);
+    await ds.getRepository(User).save(admin);
+    const demo = await ds.getRepository(User).findOneBy({ username: 'demo' });
+    if (demo) {
+      demo.password = bcrypt.hashSync(demoPw, 10);
+      await ds.getRepository(User).save(demo);
+    }
+    console.log('已按 INIT_*_PASSWORD 轮换 admin / demo 密码');
   }
   // 示例题库
   let bank = await ds.getRepository(QuestionBank).findOneBy({ name: '软件设计师-考点演练' });

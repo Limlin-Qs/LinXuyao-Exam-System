@@ -7,7 +7,7 @@
 ```
 前端  Vue 3 + Vite + Element Plus + Pinia + Vue Router
 后端  NestJS (TypeScript) + TypeORM + JWT 认证
-数据  SQLite（开发零配置）→ 可平滑切换 MySQL / PostgreSQL
+数据  SQLite（仅本地开发/演示）→ 生产迁移 PostgreSQL（见 ADR-0002）
 AI    可插拔适配器（OpenAI 兼容协议）：DeepSeek / OpenAI / Ollama / 自定义
 ```
 
@@ -34,8 +34,10 @@ npm run dev
 
 | 账号 | 密码 | 角色 |
 |---|---|---|
-| admin | admin123 | 管理员 |
-| demo | demo123 | 普通用户 |
+| admin | 由 `INIT_ADMIN_PASSWORD` 环境变量设置（backend/.env） | 管理员 |
+| demo | 由 `INIT_DEMO_PASSWORD` 环境变量设置（backend/.env） | 普通用户 |
+
+> 安全说明：系统不再内置任何默认密码。首次运行种子脚本时若未设置环境变量，会随机生成密码并一次性打印（请存入密码管理器）；重新运行种子脚本会按环境变量轮换存量账号密码。
 
 ## 功能一览
 

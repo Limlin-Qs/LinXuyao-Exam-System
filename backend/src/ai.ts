@@ -3,7 +3,7 @@ import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeo
 import { Repository, DataSource } from 'typeorm';
 import { IsInt, Min, IsOptional, IsBoolean } from 'class-validator';
 import { AiConfig, Question, QuestionStat, QuestionBank, Exam, ExamPaper } from './entities';
-import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, AIClient, toArr, toJson } from './common';
+import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, AIClient, toArr, toJson, isExamPoolEligible } from './common';
 
 export class PredictDto {
   @IsInt() @Min(1) bankId: number;
@@ -134,7 +134,7 @@ export class AiService {
     if (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== userId) throw new ForbiddenException('无权查看此题库统计');
     const stats = await this.stats.findBy({ bankId: body.bankId });
     const allQuestions = await this.questions.findBy({ bankId: body.bankId });
-    const pool = allQuestions.filter(q => !q.aiGenerated || q.verifiedAt);
+    const pool = allQuestions.filter(isExamPoolEligible);
     const poolIds = new Set(pool.map(q => q.id));
     const qmap = new Map(pool.map(q => [q.id, q]));
     const hot = stats.filter(s => s.totalAttempts > 0 && poolIds.has(s.questionId)).sort((a, b) => b.heatScore - a.heatScore).slice(0, 20);

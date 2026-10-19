@@ -7,6 +7,9 @@ backend/data/
 # 会话/编辑器本地状态
 .zcode/
 
+# 临时抓取/下载（解析用，不入库）
+.tmp-*/
+
 # 依赖与构建产物
 node_modules/
 dist/

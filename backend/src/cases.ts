@@ -4,7 +4,7 @@ import { Repository, DataSource, In } from 'typeorm';
 import { IsString, IsNumber, IsArray, IsOptional, IsInt, Min, Max, Length, ArrayMaxSize, ValidateNested, IsIn, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
 import { CaseQuestion, CaseRecord, AiConfig } from './entities';
-import { JwtAuthGuard, CurrentUser, AIClient, toArr, toJson } from './common';
+import { JwtAuthGuard, CurrentUser, AIClient, toArr, toJson, isCaseExamPoolEligible, REAL_EXAM_SOURCE } from './common';
 
 /* ---------- 遗漏类型（TASK-008 定义） ---------- */
 export const MissedType = {
@@ -34,8 +34,14 @@ export class CreateCaseDto {
   @IsOptional() @IsInt() @Min(1) @Max(5) difficulty?: number;
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) tags?: string[];
   // 来源标识（管理员接口；AI 起草的案例应如实标注，进入训练前由用户核对）
-  @IsOptional() @IsIn(['manual', 'import', 'ai']) source?: string;
+  @IsOptional() @IsIn(['manual', 'import', 'ai', REAL_EXAM_SOURCE]) source?: string;
   @IsOptional() @IsBoolean() aiGenerated?: boolean;
+}
+
+/** 批量核实/取消核实案例题（真题/案例准入闸门） */
+export class VerifyCasesDto {
+  @IsArray() @ArrayMaxSize(200) @IsInt({ each: true }) @Min(1, { each: true }) ids: number[];
+  @IsOptional() @IsBoolean() verified?: boolean; // 默认 true；false = 取消核实
 }
 
 export class UpdateCaseDto {
@@ -127,12 +133,16 @@ export class CasesService {
     return { id: c.id, title: c.title, maxScore, subQuestionCount: subQuestions.length };
   }
 
-  async list(userId: number, page: number, pageSize: number, q?: string) {
+  async list(userId: number, page: number, pageSize: number, q?: string, source?: string, verified?: string) {
     const qb = this.cases.createQueryBuilder('c').select([
       'c.id', 'c.title', 'c.knowledgeDomain', 'c.subType', 'c.totalTimeMinutes',
       'c.difficulty', 'c.tags', 'c.subQuestionsJson', 'c.createdAt',
+      'c.source', 'c.aiGenerated', 'c.verifiedAt',
     ]);
     if (q) qb.andWhere('(c.title LIKE :q OR c.knowledgeDomain LIKE :q OR c.subType LIKE :q)', { q: `%${q}%` });
+    if (source) qb.andWhere('c.source = :source', { source });
+    if (verified === '1') qb.andWhere('c.verifiedAt IS NOT NULL');
+    else if (verified === '0') qb.andWhere('c.verifiedAt IS NULL');
     qb.orderBy('c.id', 'DESC').skip((page - 1) * pageSize).take(pageSize);
     const [items, total] = await qb.getManyAndCount();
     const caseIds = items.map(c => c.id);
@@ -154,6 +164,9 @@ export class CasesService {
           id: c.id, title: c.title, knowledgeDomain: c.knowledgeDomain, subType: c.subType,
           totalTimeMinutes: c.totalTimeMinutes, difficulty: c.difficulty, tags: toArr(c.tags),
           subQuestionCount: sqs.length, maxScore: this.calcMaxScore(sqs), createdAt: c.createdAt,
+          source: c.source, verified: !!c.verifiedAt,
+          // 案例/论文准入闸门：未核实的真题不进正式训练池（标注供前端展示）
+          poolEligible: isCaseExamPoolEligible(c),
           attemptCount: ownActivity?.count || 0,
           latestRecord: latest ? {
             recordId: latest.id, attemptNumber: latest.attemptNumber, status: latest.status,
@@ -202,6 +215,23 @@ export class CasesService {
     const c = await this.assertOwner(await this.cases.findOneBy({ id }), userId, role);
     await this.cases.remove(c);
     return { ok: true };
+  }
+
+  /**
+   * 批量核实/取消核实案例题（真题/案例准入闸门，与 banks.verifyQuestions 同口径）。
+   * 仅管理员；作用对象为真题（source=real-exam）与 AI 生成题；非 AI 非真题不受影响。
+   * 注意：本方法不改变 aiGenerated/source，来源标识永远保留。
+   */
+  async verifyCases(userId: number, role: string, dto: VerifyCasesDto) {
+    if (role !== 'admin') throw new ForbiddenException('仅管理员可核实案例题');
+    const ids = [...new Set((Array.isArray(dto.ids) ? dto.ids : []).map(Number).filter(n => Number.isInteger(n) && n > 0))];
+    if (!ids.length) throw new BadRequestException('未指定案例题');
+    if (ids.length > 200) throw new BadRequestException('单次最多核实 200 道案例题');
+    const verified = dto.verified !== false; // 默认核实
+    const verifiedAt = verified ? new Date() : null;
+    const realRes = await this.cases.update({ source: REAL_EXAM_SOURCE, id: In(ids) }, { verifiedAt: verifiedAt as any });
+    const aiRes = await this.cases.update({ aiGenerated: 1, id: In(ids) }, { verifiedAt: verifiedAt as any });
+    return { ok: true, verified, changed: (realRes.affected || 0) + (aiRes.affected || 0) };
   }
 
   async start(caseId: number, userId: number) {
@@ -454,9 +484,15 @@ export class CasesController {
   constructor(private svc: CasesService) {}
 
   @Post() create(@CurrentUser() u: any, @Body() dto: CreateCaseDto) { return this.svc.create(u.id, u.role, dto); }
-  @Get() list(@CurrentUser() u: any, @Query('page', new ParseIntPipe({ optional: true })) page?: number, @Query('pageSize', new ParseIntPipe({ optional: true })) pageSize?: number, @Query('q') q?: string) {
-    return this.svc.list(u.id, Math.max(1, page || 1), Math.min(50, Math.max(1, pageSize || 10)), q);
+  @Get() list(@CurrentUser() u: any, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('q') q?: string, @Query('source') source?: string, @Query('verified') verified?: string) {
+    // 手动收敛分页：避免 ParseIntPipe(optional) 在“仅传 pageSize”时报 400，并统一上限
+    const p = Math.max(1, Number(page) || 1);
+    const ps = Math.min(50, Math.max(1, Number(pageSize) || 10));
+    return this.svc.list(u.id, p, ps, q, source, verified);
   }
+
+  // 批量核实（案例准入闸门）；静态路由须在动态 :id 之前
+  @Post('verify') verify(@CurrentUser() u: any, @Body() dto: VerifyCasesDto) { return this.svc.verifyCases(u.id, u.role, dto); }
 
   // 静态 records 路由必须声明在动态 :id 之前，避免 records 被 ParseIntPipe 当成案例 id。
   @Get('records') listRecords(@CurrentUser() u: any, @Query() query: ListCaseRecordsQueryDto) {

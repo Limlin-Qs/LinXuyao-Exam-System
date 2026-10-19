@@ -13,6 +13,7 @@ const routes = [
       { path: 'banks/:id/questions', component: () => import('./views/Questions.vue'), meta: { title: '题目管理' } },
       { path: 'practice', component: () => import('./views/Practice.vue'), meta: { title: '智能练习' } },
       { path: 'case', component: () => import('./views/CaseWorkspace.vue'), meta: { title: '案例分析' } },
+      { path: 'essay', component: () => import('./views/EssayWorkspace.vue'), meta: { title: '论文训练' } },
       { path: 'cards', component: () => import('./views/CardTrainer.vue'), meta: { title: '决策训练' } },
       { path: 'exams', component: () => import('./views/Exams.vue'), meta: { title: '模拟考试' } },
       { path: 'wrong', component: () => import('./views/WrongBook.vue'), meta: { title: '错题本' } },

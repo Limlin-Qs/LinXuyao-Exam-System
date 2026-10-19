@@ -7,13 +7,26 @@
         <el-select v-model="filters.type" placeholder="全部题型" clearable style="width:120px" @change="page = 1; load()">
           <el-option label="单选" value="single" /><el-option label="多选" value="multiple" /><el-option label="判断" value="judge" /><el-option label="填空" value="fill" /><el-option label="简答" value="essay" />
         </el-select>
-        <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:130px" @change="page = 1; load()">
+        <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:140px" @change="page = 1; load()">
           <el-option label="AI·待确认" value="pending" /><el-option label="AI·已确认" value="verified" /><el-option label="非 AI 题" value="nonai" />
+          <el-option label="真题·待核实" value="realpending" /><el-option label="真题·已核实" value="realverified" />
         </el-select>
       </div>
       <div class="flex gap">
-        <span v-if="statsLoaded" class="tag-tip">待确认 {{ pendingCount }} · 已确认 {{ verifiedCount }} · 可组卷单选 {{ examReadySingle }}</span>
-        <el-button type="warning" plain :disabled="!pendingCount" @click="openReview">快审待确认（{{ pendingCount }}）</el-button>
+        <span v-if="statsLoaded" class="tag-tip">待确认 {{ pendingCount }} · 已确认 {{ verifiedCount }} · 真题待核实 {{ realPendingCount }} · 可组卷单选 {{ examReadySingle }}</span>
+        <el-button type="warning" plain :disabled="!pendingCount" @click="openReview('ai')">快审待确认（{{ pendingCount }}）</el-button>
+        <el-button type="danger" plain :disabled="!realPendingCount" @click="openReview('real')">快审真题（{{ realPendingCount }}）</el-button>
+        <el-dropdown @command="doExport">
+          <el-button type="primary" plain :disabled="exporting">
+            导出题目<el-icon class="el-icon--right"><Download /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="json">导出 JSON（无损，可回灌导入）</el-dropdown-item>
+              <el-dropdown-item command="txt">导出 TXT（与导入格式互逆）</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button type="primary" plain @click="importDlg = true">批量导入</el-button>
         <el-button type="primary" @click="openQ()"><el-icon><Plus /></el-icon> 新增题目</el-button>
       </div>
@@ -21,13 +34,13 @@
 
     <div v-if="selection.length" class="flex gap mb" style="padding:8px 12px;background:var(--el-fill-color-light);border-radius:6px">
       已选 {{ selection.length }} 道题
-      <el-button size="small" type="success" @click="batchVerify">批量确认（仅对待确认 AI 题生效）</el-button>
+      <el-button size="small" type="success" @click="batchVerify">批量确认（仅对 AI 待确认题与真题生效）</el-button>
       <el-button size="small" @click="selection = []">取消选择</el-button>
     </div>
 
     <div class="card">
       <el-table :data="items" empty-text="暂无题目" @selection-change="(s: any[]) => (selection = s)">
-        <el-table-column type="selection" width="42" :selectable="(row: any) => !!row.aiGenerated && !row.verifiedAt" />
+        <el-table-column type="selection" width="42" :selectable="(row: any) => (!!row.aiGenerated || row.source === 'real-exam') && !row.verifiedAt" />
         <el-table-column label="题型" width="70">
           <template #default="{ row }"><el-tag size="small" :type="typeTag(row.type)">{{ typeName(row.type) }}</el-tag></template>
         </el-table-column>
@@ -40,16 +53,18 @@
         <el-table-column label="难度" width="110">
           <template #default="{ row }"><el-rate :model-value="row.difficulty" disabled size="small" /></template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag v-if="row.aiGenerated && !row.verifiedAt" size="small" type="warning">AI·待确认</el-tag>
+            <el-tag v-if="row.source === 'real-exam' && !row.verifiedAt" size="small" type="danger">真题·待核实</el-tag>
+            <el-tag v-else-if="row.source === 'real-exam'" size="small" type="success">真题·已核实</el-tag>
+            <el-tag v-else-if="row.aiGenerated && !row.verifiedAt" size="small" type="warning">AI·待确认</el-tag>
             <el-tag v-else-if="row.aiGenerated" size="small" type="success">AI·已确认</el-tag>
             <el-tag v-else size="small" type="info" effect="plain">{{ row.source === 'import' ? '导入' : '手动' }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="row.aiGenerated && !row.verifiedAt" size="small" type="success" plain @click="confirmQ(row)">确认</el-button>
+            <el-button v-if="(row.aiGenerated || row.source === 'real-exam') && !row.verifiedAt" size="small" type="success" plain @click="confirmQ(row)">确认</el-button>
             <el-button size="small" @click="openQ(row)">编辑</el-button>
             <el-popconfirm title="确定删除该题？" @confirm="delQ(row)">
               <template #reference><el-button size="small" type="danger" plain>删除</el-button></template>
@@ -95,8 +110,10 @@
     </el-dialog>
 
     <!-- 快审待确认 AI 题 -->
-    <el-dialog v-model="reviewDlg" :title="`快审待确认 ${reviewList.length ? reviewIdx + 1 + ' / ' + reviewList.length : ''}`" width="680px" top="4vh">
+    <el-dialog v-model="reviewDlg" :title="`${reviewSrc === 'real' ? '快审真题（核对题面与答案）' : '快审待确认'} ${reviewList.length ? reviewIdx + 1 + ' / ' + reviewList.length : ''}`" width="680px" top="4vh">
       <div v-if="cur">
+        <el-alert v-if="reviewSrc === 'real'" type="warning" :closable="false" style="margin-bottom:8px"
+          title="真题来自网络回忆版，官方不公布标准答案：请核对题干、选项与答案，确认后才可进入正式模拟卷" />
         <div class="flex gap" style="margin-bottom:8px">
           <el-tag size="small" :type="typeTag(cur.type)">{{ typeName(cur.type) }}</el-tag>
           <span v-for="t in cur.tags" :key="t" class="tag-tip">{{ t }}</span>
@@ -134,6 +151,17 @@
         <el-radio value="txt">TXT 文本</el-radio>
         <el-radio value="json">JSON 文本</el-radio>
       </el-radio-group>
+      <el-button size="small" style="margin-bottom:12px;margin-left:12px" @click="downloadTemplate">
+        <el-icon><Download /></el-icon>&nbsp;下载{{ importForm.format === 'json' ? 'JSON' : 'TXT' }}模板示例
+      </el-button>
+      <div style="margin-bottom:12px">
+        <span style="margin-right:8px">题目来源：</span>
+        <el-radio-group v-model="importForm.source">
+          <el-radio value="import">普通题</el-radio>
+          <el-radio value="real-exam">真题（未核实）</el-radio>
+        </el-radio-group>
+        <div class="tag-tip" style="margin-top:4px">真题默认未核实：练习可直接作答，但须人工核实后才可进入正式卷/押题；JSON 题内已带 source 的以题内标记为准。</div>
+      </div>
       <el-input v-model="importForm.content" type="textarea" :rows="12" placeholder="粘贴题目内容…" />
       <template #footer>
         <el-button @click="importDlg = false">取消</el-button>
@@ -162,12 +190,91 @@ const selection = ref<any[]>([]);
 const qDlg = ref(false);
 const importDlg = ref(false);
 const importing = ref(false);
-const importForm = reactive<any>({ format: 'txt', content: '' });
+const importForm = reactive<any>({ format: 'txt', source: 'import', content: '' });
+const exporting = ref(false);
+
+/* 导入模板示例：与后端 parseTxtQuestions / parseImport 的解析规则严格一致 */
+const TXT_TEMPLATE = `1. 下列关于模块化单体的说法正确的是？
+A. 必须立即拆分为微服务
+B. 单体内可按领域边界划分模块
+C. 不适合个人或小团队使用
+D. 不能使用关系型数据库
+答案：B
+解析：模块化单体强调领域边界与可迁移性，规模不大时优先保持单体，不引入微服务基础设施。
+
+2. SQLite 仅适用于本地开发与演示环境
+答案：正确
+解析：生产数据策略见 ADR-0002，TypeORM 已兼容迁移到 PostgreSQL`;
+
+const JSON_TEMPLATE = JSON.stringify([
+  {
+    type: 'single',
+    content: '下列关于模块化单体的说法正确的是？',
+    options: [
+      { key: 'A', text: '必须立即拆分为微服务' },
+      { key: 'B', text: '单体内可按领域边界划分模块' },
+      { key: 'C', text: '不适合个人或小团队使用' },
+      { key: 'D', text: '不能使用关系型数据库' },
+    ],
+    answer: 'B',
+    analysis: '模块化单体强调领域边界与可迁移性，规模不大时优先保持单体。',
+    difficulty: 3,
+    tags: ['架构基础'],
+  },
+  {
+    type: 'multiple',
+    content: '关于质量属性与 ATAM，下列说法正确的有？',
+    options: [
+      { key: 'A', text: 'ATAM 用于评估架构对质量属性的满足程度' },
+      { key: 'B', text: '多个正确答案用逗号分隔' },
+      { key: 'C', text: '性能与可用性可以互相替代' },
+      { key: 'D', text: '质量属性场景包含刺激、环境与响应' },
+    ],
+    answer: 'A,B,D',
+    analysis: '质量属性之间是权衡关系而非替代关系。',
+    difficulty: 4,
+    tags: ['质量属性'],
+  },
+  {
+    type: 'judge',
+    content: 'SQLite 仅适用于本地开发与演示环境',
+    answer: '正确',
+    analysis: '生产数据策略见 ADR-0002。',
+    difficulty: 2,
+    tags: ['架构基础'],
+  },
+], null, 2);
+
+function downloadText(filename: string, text: string) {
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function downloadTemplate() {
+  if (importForm.format === 'json') downloadText('questions-template.json', JSON_TEMPLATE);
+  else downloadText('questions-template.txt', TXT_TEMPLATE);
+}
+
+async function doExport(format: string) {
+  exporting.value = true;
+  try {
+    const r = await api.get(`/banks/${bankId}/export`, { params: { format } });
+    const name = (bankName.value || 'bank').replace(/[\\/:*?"<>|]/g, '_');
+    downloadText(`${name}-questions.${format}`, r.content);
+    ElMessage.success(`已导出 ${r.count} 道题`);
+  } finally { exporting.value = false; }
+}
 const qform = reactive<any>({ id: 0, type: 'single', content: '', options: [{ key: 'A', text: '' }, { key: 'B', text: '' }, { key: 'C', text: '' }, { key: 'D', text: '' }], answer: '', analysis: '', difficulty: 3, tags: [] });
 
 /* 确认状态统计 */
 const pendingCount = ref(0);
 const verifiedCount = ref(0);
+const realPendingCount = ref(0);
 const examReadySingle = ref(0);
 const statsLoaded = ref(false);
 
@@ -175,6 +282,7 @@ const statsLoaded = ref(false);
 const reviewDlg = ref(false);
 const reviewList = ref<any[]>([]);
 const reviewIdx = ref(0);
+const reviewSrc = ref<'ai' | 'real'>('ai');
 const cur = computed(() => reviewList.value[reviewIdx.value] || null);
 
 const typeName = (t: string) => ({ single: '单选', multiple: '多选', judge: '判断', fill: '填空', essay: '简答' }[t] || t);
@@ -188,6 +296,8 @@ async function load() {
   if (statusFilter.value === 'pending') { params.aiGenerated = 1; params.verified = 0; }
   else if (statusFilter.value === 'verified') { params.aiGenerated = 1; params.verified = 1; }
   else if (statusFilter.value === 'nonai') { params.aiGenerated = 0; }
+  else if (statusFilter.value === 'realpending') { params.source = 'real-exam'; params.verified = 0; }
+  else if (statusFilter.value === 'realverified') { params.source = 'real-exam'; params.verified = 1; }
   const r = await api.get(`/banks/${bankId}/questions`, { params });
   items.value = r.items;
   total.value = r.total;
@@ -196,15 +306,19 @@ async function load() {
 
 async function loadStats() {
   const cnt = (params: any) => api.get(`/banks/${bankId}/questions`, { params: { page: 1, pageSize: 1, ...params } }).then(r => r.total as number);
-  const [p, v, nonAiSingle, verifiedAiSingle] = await Promise.all([
+  const [p, v, realPending, nonAiSingle, verifiedAiSingle, unverifiedRealSingle] = await Promise.all([
     cnt({ aiGenerated: 1, verified: 0 }),
     cnt({ aiGenerated: 1, verified: 1 }),
+    cnt({ source: 'real-exam', verified: 0 }),
     cnt({ type: 'single', aiGenerated: 0 }),
     cnt({ type: 'single', aiGenerated: 1, verified: 1 }),
+    cnt({ type: 'single', source: 'real-exam', verified: 0 }),
   ]);
   pendingCount.value = p;
   verifiedCount.value = v;
-  examReadySingle.value = nonAiSingle + verifiedAiSingle;
+  realPendingCount.value = realPending;
+  // 可组卷单选 = 非 AI 单选（去掉未核实真题） + 已确认 AI 单选 + 已核实真题单选（口径与后端 isExamPoolEligible 一致）
+  examReadySingle.value = nonAiSingle - unverifiedRealSingle + verifiedAiSingle;
   statsLoaded.value = true;
 }
 
@@ -222,12 +336,17 @@ async function batchVerify() {
   load();
 }
 
-async function openReview() {
-  const r = await api.get(`/banks/${bankId}/questions`, { params: { aiGenerated: 1, verified: 0, page: 1, pageSize: 100 } });
-  if (!r.total) return ElMessage.info('没有待确认的 AI 题');
-  if (r.total > r.items.length) ElMessage.warning(`待确认共 ${r.total} 题，本次快审前 ${r.items.length} 题`);
+async function openReview(mode: 'ai' | 'real' = 'ai') {
+  // 真题与 AI 题共用快审流程：AI 题核对生成质量，真题核对回忆版题面与答案（官方不公布标准答案）
+  const params: any = mode === 'real'
+    ? { source: 'real-exam', verified: 0, page: 1, pageSize: 100 }
+    : { aiGenerated: 1, verified: 0, page: 1, pageSize: 100 };
+  const r = await api.get(`/banks/${bankId}/questions`, { params });
+  if (!r.total) return ElMessage.info(mode === 'real' ? '没有待核实的真题' : '没有待确认的 AI 题');
+  if (r.total > r.items.length) ElMessage.warning(`待处理共 ${r.total} 题，本次快审前 ${r.items.length} 题`);
   reviewList.value = r.items;
   reviewIdx.value = 0;
+  reviewSrc.value = mode;
   reviewDlg.value = true;
 }
 
@@ -236,7 +355,7 @@ async function reviewConfirm() {
   await api.patch(`/banks/questions/${cur.value.id}`, { verified: true });
   reviewList.value.splice(reviewIdx.value, 1);
   if (reviewIdx.value >= reviewList.value.length) reviewIdx.value = Math.max(0, reviewList.value.length - 1);
-  if (!reviewList.value.length) { reviewDlg.value = false; ElMessage.success('本批题目已全部确认'); }
+  if (!reviewList.value.length) { reviewDlg.value = false; ElMessage.success(reviewSrc.value === 'real' ? '本批真题已全部核实' : '本批题目已全部确认'); }
   load();  // 同步刷新表格状态列（含状态筛选下的行移除），load 内部会重载统计
 }
 

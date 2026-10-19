@@ -13,6 +13,7 @@ import { StatsModule } from './stats';
 import { AiModule } from './ai';
 import { KbModule } from './kb';
 import { CasesModule } from './cases';
+import { EssaysModule } from './essays';
 import { CardsModule } from './cards';
 
 @Module({
@@ -40,6 +41,7 @@ import { CardsModule } from './cards';
     AiModule,
     KbModule,
     CasesModule,
+    EssaysModule,
     CardsModule,
   ],
 })

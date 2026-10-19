@@ -58,6 +58,29 @@ export const toJson = (s: any, def: any) => {
 };
 export const norm = (s: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
+/* ---------- 组卷/押题统一题池口径 ----------
+ * 规则（docs/knowledge-map.md 第三节）：
+ *   - 非 AI 题：可进正式卷
+ *   - AI 生成题：verifiedAt 非空（已人工确认）才可进正式卷
+ *   - 真题（source=real-exam）：官方从不公布标准答案，网上均为回忆版，答案未经人工核对不得进正式卷
+ * 练习与复习不受此口径限制。
+ */
+export const REAL_EXAM_SOURCE = 'real-exam';
+
+/** 判断题目是否可进入正式组卷/押题口径（exams.ts 组卷、ai.ts 押题共用，避免口径分叉） */
+export const isExamPoolEligible = (q: { aiGenerated?: number | boolean | null; verifiedAt?: Date | null; source?: string | null }): boolean =>
+  !!q.verifiedAt || (!q.aiGenerated && q.source !== REAL_EXAM_SOURCE);
+
+/**
+ * 案例题/论文题准入闸门（与 isExamPoolEligible 严格同口径，供 cases.ts / essays.ts 共用）：
+ *   - 非 AI 题：可进入案例/论文训练池
+ *   - AI 生成题：verifiedAt 非空（已人工确认）才可进入
+ *   - 真题（source=real-exam）：答案未经人工核实（verifiedAt 为空）不得进入正式训练池
+ * 与综合知识组卷口径保持一致，避免“案例/论文真题未经核实即当作标准训练材料”。
+ */
+export const isCaseExamPoolEligible = (c: { aiGenerated?: number | boolean | null; verifiedAt?: Date | null; source?: string | null }): boolean =>
+  !!c.verifiedAt || (!c.aiGenerated && c.source !== REAL_EXAM_SOURCE);
+
 /** 客观题自动判分；简答返回 null（需人工/AI 判分） */
 export function grade(question: Question, userAnswer: string): boolean | null {
   if (userAnswer == null || String(userAnswer).trim() === '') return question.type === 'essay' ? null : false;

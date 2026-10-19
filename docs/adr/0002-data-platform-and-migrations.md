@@ -46,5 +46,5 @@ MVP 阶段使用 SQLite（better-sqlite3 driver）实现零配置本地开发，
 ### 现状差距
 
 - **无生产数据源与迁移脚本**：当前完全依赖 `synchronize: true`，`package.json` 也未安装 PostgreSQL driver 或提供 migration 命令。上生产前需要：①增加按环境加载的数据源配置，②建立初始迁移，③生产强制 `synchronize: false`，④验证空库和已有数据升级两条路径。
-- **项目说明仍相互矛盾**：`docs/ARCHITECTURE.md` 和 `backend/.env.example` 仍以 MySQL/PostgreSQL 并列或给出 MySQL 示例，应在实施 PostgreSQL 数据源时同步收敛；“切换 driver 即可”也应改为包含类型差异验证、迁移和搬迁步骤的真实说明。
+- **项目说明仍相互矛盾**：✅ 已于 2026-10-10 收敛——`README.md`、`docs/ARCHITECTURE.md`（第 1 节架构图、第 6 节生产化建议）和 `backend/.env.example` 统一为“SQLite 仅本地开发/演示，生产 PostgreSQL”，删除 MySQL 并列与示例，并把“切换 driver 即可”改为包含类型差异验证、迁移脚本、数据搬迁和备份的真实步骤。剩余差距仍是数据源代码与迁移脚本本身（见上一条）。
 - **无备份机制**：SQLite 阶段无备份策略，迁移到 PostgreSQL 后需补建。

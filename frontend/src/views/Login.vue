@@ -20,7 +20,7 @@
           </el-form>
         </el-tab-pane>
       </el-tabs>
-      <div class="text-muted" style="margin-top:10px;text-align:center">内置演示账号：admin/admin123</div>
+      <div class="text-muted" style="margin-top:10px;text-align:center">内置演示账号：admin / demo（密码见部署环境配置，无默认密码）</div>
     </div>
   </div>
 </template>

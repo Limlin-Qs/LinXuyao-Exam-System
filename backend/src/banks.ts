@@ -2,8 +2,24 @@ import { Module, Controller, Get, Post, Patch, Delete, Body, Param, Query, Injec
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
+import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { QuestionBank, Question, QuestionStat, QuestionType } from './entities';
-import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, toArr, toJson } from './common';
+import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, toArr, toJson, REAL_EXAM_SOURCE } from './common';
+
+/* ---------------- 导入/导出边界 ---------------- */
+// AGENTS.md：对分页、数量、枚举、文本长度设置上限
+const IMPORT_MAX_CONTENT = 2_000_000; // 单次导入内容上限（字符，约 2MB）
+const IMPORT_MAX_QUESTIONS = 1000;    // 单次导入题目数上限
+const EXPORT_MAX_QUESTIONS = 5000;    // 单次导出题目数上限（超限提示拆库）
+
+/** 题目来源白名单：普通导入（import）或真题（real-exam）。真题默认未核实，受真题闸门约束（见 common.ts isExamPoolEligible） */
+export const IMPORT_SOURCES = ['import', REAL_EXAM_SOURCE] as const;
+
+export class ImportQuestionsDto {
+  @IsOptional() @IsIn(['txt', 'json']) format?: string;
+  @IsOptional() @IsIn(IMPORT_SOURCES as unknown as string[], { message: 'source 仅支持 import 或 real-exam' }) source?: string;
+  @IsString() @IsNotEmpty() @MaxLength(IMPORT_MAX_CONTENT) content!: string;
+}
 
 /* ---------------- 导入解析 ---------------- */
 function parseTxtQuestions(text: string): any[] {
@@ -19,7 +35,8 @@ function parseTxtQuestions(text: string): any[] {
         // 有多个答案 => 多选
         if (String(cur.answer || '').includes(',') || String(cur.answer || '').includes('，')) cur.type = QuestionType.MULTIPLE;
       }
-    } else if (!cur.type) {
+    } else {
+      // 无选项题：按答案文本推断判断题，其余归为简答（原 else if (!cur.type) 因 type 恒初始化为 single 而永不触发）
       cur.type = /^(正确|错误|对|错|√|×|T|F|true|false)$/i.test(String(cur.answer || '').trim()) ? QuestionType.JUDGE : QuestionType.ESSAY;
     }
     questions.push(cur);
@@ -47,7 +64,16 @@ function parseTxtQuestions(text: string): any[] {
   return questions;
 }
 
-function parseImport(format: string, content: string): any[] {
+/** 来源白名单化：非白名单一律回退 import，避免绕过 DTO 校验伪造来源而绕过真题闸门 */
+const normalizeImportSource = (s: any): string => (s === REAL_EXAM_SOURCE ? REAL_EXAM_SOURCE : 'import');
+
+/**
+ * 解析导入内容。defaultSource 为题目内未显式声明来源时的默认值（DTO 已用 @IsIn 限制为 import/real-exam）。
+ * JSON 内显式声明的 source 优先，保证真题库导出→回灌后仍保持 real-exam 而不被"去闸门"。
+ * 导入一律不写 verifiedAt：真题默认未核实，须经人工核实后才可进正式卷/押题（练习不受限）。
+ */
+function parseImport(format: string, content: string, defaultSource: string = 'import'): any[] {
+  const def = normalizeImportSource(defaultSource);
   if (format === 'json') {
     const data = toJson(content, null);
     if (!data) throw new BadRequestException('JSON 解析失败');
@@ -61,10 +87,22 @@ function parseImport(format: string, content: string): any[] {
       analysis: q.analysis ? String(q.analysis) : '',
       difficulty: Number(q.difficulty || 3),
       tags: Array.isArray(q.tags) ? q.tags : [],
-      source: 'import',
+      source: q.source != null ? normalizeImportSource(q.source) : def,
     })).filter((q: any) => q.content);
   }
-  return parseTxtQuestions(content).map((q: any) => ({ ...q, source: 'import', difficulty: 3, tags: [] }));
+  return parseTxtQuestions(content).map((q: any) => ({ ...q, source: def, difficulty: 3, tags: [] }));
+}
+
+/** TXT 导出：与 parseTxtQuestions 的解析规则互逆（序号+题干、A. 选项、答案：、解析：） */
+function exportTxtQuestions(questions: any[]): string {
+  const blocks = questions.map((q, i) => {
+    const lines = [`${i + 1}. ${String(q.content || '').replace(/\r?\n/g, ' ')}`];
+    for (const o of q.options || []) lines.push(`${o.key}. ${o.text}`);
+    lines.push(`答案：${q.answer ?? ''}`);
+    if (q.analysis) lines.push(`解析：${String(q.analysis).replace(/\r?\n/g, ' ')}`);
+    return lines.join('\n');
+  });
+  return blocks.join('\n\n') + '\n';
 }
 
 /* ---------------- Service ---------------- */
@@ -133,12 +171,13 @@ export class BanksService {
   }
 
   /* ---- 题目 ---- */
-  async listQuestions(bankId: number, userId: number, role: string, q: { type?: string; tag?: string; aiGenerated?: string; verified?: string; page?: number; pageSize?: number }) {
+  async listQuestions(bankId: number, userId: number, role: string, q: { type?: string; tag?: string; aiGenerated?: string; verified?: string; source?: string; page?: number; pageSize?: number }) {
     await this.assertBankVisible(bankId, userId, role);
     const page = Number(q.page || 1), pageSize = Math.min(Number(q.pageSize || 20), 100);
     const qb = this.questions.createQueryBuilder('q').where('q.bankId = :id', { id: bankId });
     if (q.type) qb.andWhere('q.type = :t', { t: q.type });
     if (q.tag) qb.andWhere('q.tags LIKE :tag', { tag: `%"${q.tag}"%` });
+    if (q.source) qb.andWhere('q.source = :src', { src: q.source });
     if (q.aiGenerated === '0' || q.aiGenerated === '1') qb.andWhere('q.aiGenerated = :aig', { aig: Number(q.aiGenerated) });
     if (q.verified === '0' || q.verified === '1') qb.andWhere(q.verified === '1' ? 'q.verifiedAt IS NOT NULL' : 'q.verifiedAt IS NULL');
     const [rows, total] = await qb.orderBy('q.id', 'DESC').skip((page - 1) * pageSize).take(pageSize).getManyAndCount();
@@ -172,19 +211,22 @@ export class BanksService {
     if (body.difficulty != null) q.difficulty = Number(body.difficulty);
     if (body.tags != null) q.tags = JSON.stringify(body.tags);
     // TASK-006：AI 生成题的人工确认/取消确认（aiGenerated 标识保留，仅追加确认时间戳）
-    if (body.verified === true && q.aiGenerated === 1) q.verifiedAt = new Date();
+    // 真题同构：网上真题均为回忆版且官方不公布答案，必须经人工核对后才写入 verifiedAt（否则不得进正式卷）
+    if (body.verified === true && (q.aiGenerated === 1 || q.source === REAL_EXAM_SOURCE)) q.verifiedAt = new Date();
     else if (body.verified === false) q.verifiedAt = null;
     return this.questions.save(q);
   }
 
-  /** 批量确认 AI 生成题：仅作用于本题库内 aiGenerated=1 的题目 */
+  /** 批量确认：仅作用于本题库内的 AI 生成题（aiGenerated=1）与真题（source=real-exam） */
   async verifyQuestions(bankId: number, userId: number, role: string, body: { ids: number[] }) {
     await this.assertBankOwner(bankId, userId, role);
     const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0))];
     if (!ids.length) throw new BadRequestException('未指定题目');
     if (ids.length > 200) throw new BadRequestException('单次最多确认 200 道题');
-    const res = await this.questions.update({ bankId, aiGenerated: 1, id: In(ids) }, { verifiedAt: new Date() });
-    return { ok: true, verified: res.affected || 0 };
+    const now = new Date();
+    const aiRes = await this.questions.update({ bankId, aiGenerated: 1, id: In(ids) }, { verifiedAt: now });
+    const realRes = await this.questions.update({ bankId, source: REAL_EXAM_SOURCE, id: In(ids) }, { verifiedAt: now });
+    return { ok: true, verified: (aiRes.affected || 0) + (realRes.affected || 0) };
   }
   async removeQuestion(id: number, userId: number, role: string) {
     const q = await this.questions.findOneBy({ id });
@@ -194,18 +236,44 @@ export class BanksService {
     return { ok: true };
   }
 
-  async importQuestions(bankId: number, userId: number, role: string, body: { format: string; content: string }) {
+  async importQuestions(bankId: number, userId: number, role: string, body: ImportQuestionsDto) {
     await this.assertBankOwner(bankId, userId, role);
     const bank = await this.banks.findOneBy({ id: bankId });
     if (!bank) throw new NotFoundException('题库不存在');
-    const items = parseImport(body.format || 'txt', body.content || '');
+    const items = parseImport(body.format || 'txt', body.content || '', body.source || 'import');
     if (!items.length) throw new BadRequestException('未解析到有效题目');
+    if (items.length > IMPORT_MAX_QUESTIONS) throw new BadRequestException(`单次最多导入 ${IMPORT_MAX_QUESTIONS} 道题，当前 ${items.length} 道，请分批导入`);
     for (const it of items) {
       await this.questions.save(this.questions.create({ bankId, type: it.type, content: it.content, optionsJson: it.options ? JSON.stringify(it.options) : null, answer: String(it.answer ?? ''), analysis: it.analysis || '', difficulty: Number(it.difficulty || 3), tags: JSON.stringify(it.tags || []), source: it.source || 'import' }));
     }
     bank.questionCount = await this.questions.countBy({ bankId });
     await this.banks.save(bank);
     return { ok: true, imported: items.length };
+  }
+
+  /**
+   * 题目导出（读操作，ADR-0003：所有者/管理员/共享题库读者可导出）。
+   * JSON 为无损格式（题型/难度/标签/AI 生成标识），可回灌 import 接口；
+   * TXT 与导入解析规则互逆，但不保留题型/难度/标签（判断题除外）。
+   */
+  async exportQuestions(bankId: number, userId: number, role: string, format: string) {
+    const bank = await this.assertBankVisible(bankId, userId, role);
+    const fmt = format === 'txt' ? 'txt' : 'json';
+    const total = await this.questions.countBy({ bankId });
+    if (total > EXPORT_MAX_QUESTIONS) throw new BadRequestException(`题库共 ${total} 道题，超过单次导出上限 ${EXPORT_MAX_QUESTIONS}，请先拆分题库`);
+    const rows = await this.questions.find({ where: { bankId }, order: { id: 'ASC' } });
+    const questions = rows.map(r => ({
+      type: r.type, content: r.content,
+      options: toArr(r.optionsJson),
+      answer: r.answer, analysis: r.analysis || '', difficulty: r.difficulty,
+      tags: toArr(r.tags),
+      aiGenerated: !!r.aiGenerated, verified: !!r.verifiedAt, source: r.source,
+    }));
+    const meta = { bankId: bank.id, bankName: bank.name, subject: bank.subject, visibility: bank.visibility, exportedAt: new Date().toISOString(), count: questions.length };
+    const content = fmt === 'json'
+      ? JSON.stringify({ questions, meta }, null, 2)
+      : exportTxtQuestions(questions);
+    return { format: fmt, count: questions.length, content };
   }
 }
 
@@ -223,7 +291,8 @@ export class BanksController {
   @Get(':id/questions') listQ(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Query() q: any) { return this.svc.listQuestions(id, u.id, u.role, q); }
   @Post(':id/questions') createQ(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Body() b: any) { return this.svc.createQuestion(id, u.id, u.role, b); }
   @Post(':id/questions/verify') verifyQ(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Body() b: any) { return this.svc.verifyQuestions(id, u.id, u.role, b); }
-  @Post(':id/import') importQ(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Body() b: any) { return this.svc.importQuestions(id, u.id, u.role, b); }
+  @Post(':id/import') importQ(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Body() b: ImportQuestionsDto) { return this.svc.importQuestions(id, u.id, u.role, b); }
+  @Get(':id/export') exportQ(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Query('format') format?: string) { return this.svc.exportQuestions(id, u.id, u.role, format || 'json'); }
   @Patch('questions/:qid') updateQ(@CurrentUser() u: any, @Param('qid', ParseIntPipe) qid: number, @Body() b: any) { return this.svc.updateQuestion(qid, u.id, u.role, b); }
   @Delete('questions/:qid') removeQ(@CurrentUser() u: any, @Param('qid', ParseIntPipe) qid: number) { return this.svc.removeQuestion(qid, u.id, u.role); }
 }

@@ -180,13 +180,15 @@ describe('AIClient 上游错误脱敏', () => {
     expect(JSON.stringify(err.getResponse())).not.toContain('身份验证失败');
   });
 
-  test('网络异常 → 502 干净错误，不含底层异常细节', async () => {
+  test('网络异常 → 502 干净错误，带模型@服务+key尾号诊断，不含底层异常细节', async () => {
     jest.spyOn(globalThis as any, 'fetch').mockRejectedValue(new TypeError('fetch failed'));
     const err: any = await client.chat(userMsg).catch(e => e);
     expect(err).toBeInstanceOf(BadGatewayException);
     expect(err.getStatus()).toBe(502);
-    expect(err.message).toBe('AI 服务连接失败，请稍后重试');
+    // #12：报错带诊断信息（模型 @ 服务 + key 尾号），但不含底层异常与完整密钥
+    expect(err.message).toBe('AI 服务连接失败：m @ ai.example.test（key ••••test），请检查 AI_BASE_URL 与网络');
     expect(err.message).not.toContain('fetch failed');
+    expect(err.message).not.toContain('sk-test');
   });
 
   test('响应体无法解析 → 502 干净错误', async () => {

@@ -1,31 +1,32 @@
 <template>
   <div class="page">
-    <!-- AI 配置 -->
+    <!-- AI 状态（只读，#12 配置收敛：唯一配置源 backend/.env） -->
     <div class="card mb">
       <div class="between mb">
-        <b>🤖 AI 服务配置（OpenAI 兼容协议，支持 DeepSeek / OpenAI / Ollama / 自定义）</b>
+        <b>🤖 AI 服务状态</b>
+        <el-button size="small" :loading="testing" @click="testConn">连通性测试</el-button>
       </div>
-      <el-form inline label-width="90px">
-        <el-form-item label="服务商">
-          <el-select v-model="cfg.provider" style="width:150px" @change="onProvider">
-            <el-option label="DeepSeek" value="deepseek" />
-            <el-option label="OpenAI" value="openai" />
-            <el-option label="Ollama(本地)" value="ollama" />
-            <el-option label="自定义" value="custom" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="Base URL"><el-input v-model="cfg.baseUrl" style="width:300px" placeholder="https://api.deepseek.com" /></el-form-item>
-        <el-form-item label="模型"><el-input v-model="cfg.model" style="width:160px" placeholder="deepseek-chat" /></el-form-item>
-        <el-form-item label="API Key">
-          <el-input v-model="cfg.apiKey" type="password" show-password style="width:260px"
-            :disabled="keySource === 'env'"
-            :placeholder="keySource === 'env' ? '已配置（来自.env文件）' : apiKeySet ? '已保存，留空保持不变' : '填写 API Key'" />
-          <el-tag v-if="keySource === 'env'" type="success" size="small" style="margin-left:8px">✅ .env</el-tag>
-          <el-tag v-else-if="apiKeySet" type="success" size="small" style="margin-left:8px">✅ 已配置</el-tag>
-          <el-tag v-else type="danger" size="small" style="margin-left:8px">❌ 未配置</el-tag>
-        </el-form-item>
-        <el-button type="primary" @click="saveCfg">保存配置</el-button>
-      </el-form>
+      <template v-if="store.isAdmin">
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item label="配置来源"><el-tag size="small" type="info">backend/.env</el-tag></el-descriptions-item>
+          <el-descriptions-item label="当前模型">{{ cfg.model || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="服务地址">{{ cfg.baseUrl || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="密钥">
+            <el-tag v-if="cfg.apiKeySet" size="small" type="success">已配置 {{ cfg.apiKeyTail }}</el-tag>
+            <el-tag v-else size="small" type="danger">未配置</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="最近一次错误" :span="2">
+            <span v-if="cfg.lastError" class="text-muted">{{ cfg.lastError.at.replace('T', ' ').slice(0, 19) }} · {{ cfg.lastError.message }}</span>
+            <span v-else class="text-muted">—（暂无错误记录，重启后清空）</span>
+          </el-descriptions-item>
+        </el-descriptions>
+        <div class="text-muted" style="font-size:12px;margin-top:8px">
+          修改配置：编辑 backend/.env 的 AI_API_KEY / AI_MODEL / AI_BASE_URL 后重启后端，页面上不再提供编辑入口。
+        </div>
+        <el-alert v-if="testResult" :type="testResult.ok ? 'success' : 'error'" :closable="false" style="margin-top:10px"
+          :title="testResult.ok ? `连通正常 · ${testResult.latencyMs}ms · ${testResult.model} @ ${testResult.baseUrl}（key ${testResult.apiKeyTail}）` : `连通失败：${testResult.error}`" />
+      </template>
+      <div v-else class="text-muted">AI 配置仅管理员可见；如需调整请联系管理员修改 backend/.env。</div>
     </div>
 
     <el-row :gutter="14">
@@ -119,11 +120,14 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import { useUserStore } from '../store';
 
+const store = useUserStore();
 const banks = ref<any[]>([]);
-const cfg = reactive<any>({ provider: 'deepseek', baseUrl: '', model: '', apiKey: '' });
-const apiKeySet = ref(false);
-const keySource = ref<'env' | 'database' | 'none'>('none');
+// #12 配置收敛：只读状态（模型/地址/密钥尾号/最近错误），编辑能力已删除
+const cfg = reactive<any>({ model: '', baseUrl: '', apiKeySet: false, apiKeyTail: '', lastError: null });
+const testing = ref(false);
+const testResult = ref<any>(null);
 const gen = reactive<any>({ bankId: null, topic: '', count: 3, types: ['single', 'judge'] });
 const pred = reactive<any>({ bankId: null, withAi: true, withExam: false });
 const genLoading = ref(false);
@@ -132,25 +136,22 @@ const genResult = ref<any>(null);
 const predResult = ref<any>(null);
 
 const typeName = (t: string) => ({ single: '单选', multiple: '多选', judge: '判断', fill: '填空', essay: '简答' }[t] || t);
-const PRESETS: any = { deepseek: { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' }, openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' }, ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:7b' } };
-
-function onProvider(p: string) {
-  if (PRESETS[p]) { cfg.baseUrl = PRESETS[p].baseUrl; cfg.model = PRESETS[p].model; }
-}
 
 async function loadCfg() {
-  const c = await api.get('/ai/config');
-  Object.assign(cfg, { provider: c.provider, baseUrl: c.baseUrl, model: c.model, apiKey: '' });
-  apiKeySet.value = c.apiKeySet;
-  keySource.value = c.keySource || 'none';
+  try {
+    const c = await api.get('/ai/config');
+    Object.assign(cfg, { model: c.model, baseUrl: c.baseUrl, apiKeySet: c.apiKeySet, apiKeyTail: c.apiKeyTail, lastError: c.lastError });
+  } catch { /* 非管理员无权查看：状态块展示提示 */ }
 }
-async function saveCfg() {
-  const body: any = { provider: cfg.provider, baseUrl: cfg.baseUrl, model: cfg.model };
-  if (cfg.apiKey) body.apiKey = cfg.apiKey;
-  await api.put('/ai/config', body);
-  apiKeySet.value = true;
-  cfg.apiKey = '';
-  ElMessage.success('AI 配置已保存');
+async function testConn() {
+  testing.value = true;
+  testResult.value = null;
+  try {
+    testResult.value = await api.post('/ai/test');
+    if (testResult.value.ok) loadCfg(); // 成功后刷新最近错误
+  } catch (e: any) {
+    testResult.value = { ok: false, error: e?.response?.data?.message || e?.message || '请求失败' };
+  } finally { testing.value = false; }
 }
 async function generate() {
   if (!gen.bankId) return ElMessage.warning('请选择题库');

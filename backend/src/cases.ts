@@ -3,8 +3,8 @@ import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeo
 import { Repository, DataSource, In } from 'typeorm';
 import { IsString, IsNumber, IsArray, IsOptional, IsInt, Min, Max, Length, ArrayMaxSize, ValidateNested, IsIn, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
-import { CaseQuestion, CaseRecord, AiConfig } from './entities';
-import { JwtAuthGuard, CurrentUser, AIClient, toArr, toJson, isCaseExamPoolEligible, REAL_EXAM_SOURCE } from './common';
+import { CaseQuestion, CaseRecord } from './entities';
+import { JwtAuthGuard, CurrentUser, AIClient, aiEnvConfig, envAiClient, toArr, toJson, isCaseExamPoolEligible, REAL_EXAM_SOURCE } from './common';
 import { recordUncertainMarks } from './uncertain';
 
 /* ---------- 遗漏类型（TASK-008 定义） ---------- */
@@ -101,7 +101,6 @@ export class CasesService {
   constructor(
     @InjectRepository(CaseQuestion) private cases: Repository<CaseQuestion>,
     @InjectRepository(CaseRecord) private records: Repository<CaseRecord>,
-    @InjectRepository(AiConfig) private cfgs: Repository<AiConfig>,
     @InjectDataSource() private dataSource: DataSource,
   ) {}
 
@@ -444,15 +443,9 @@ export class CasesService {
     };
   }
 
-  private async getAiClient(): Promise<AIClient> {
-    // 与 ai.ts 保持一致：.env 配置的 AI_API_KEY 优先
-    const envKey = process.env.AI_API_KEY || '';
-    if (envKey) {
-      return new AIClient({ baseUrl: process.env.AI_BASE_URL || 'https://api.deepseek.com', apiKey: envKey, model: process.env.AI_MODEL || 'deepseek-chat' });
-    }
-    const c = await this.cfgs.findOne({ where: { isDefault: 1, enabled: 1 } });
-    if (!c || !c.apiKey) throw new BadRequestException('请先在 AI 助手页配置 API Key，或在 backend/.env 中设置 AI_API_KEY');
-    return new AIClient({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.model });
+  private getAiClient(): AIClient {
+    // #12 配置收敛：唯一来源 backend/.env（共享 envAiClient，不再读 DB 配置）
+    return envAiClient();
   }
 
   async aiAnalysis(recordId: number, userId: number) {
@@ -463,8 +456,7 @@ export class CasesService {
     const snap = toJson(rec.snapshotJson, {});
     const answers = toArr(rec.answersJson);
     const answerMap = new Map(answers.map((a: any) => [a.subQuestionIndex, a.userAnswer || '']));
-    const ai = await this.getAiClient();
-    const cfg = await this.cfgs.findOne({ where: { isDefault: 1 } });
+    const ai = this.getAiClient();
     const subQText = (snap.subQuestions || []).map((sq: any) =>
       `问题${sq.index}（${sq.maxScore}分）：${sq.question}\n参考得分点：${(sq.referencePoints || []).map((p: string, i: number) => `${i + 1}. ${p}`).join('；')}\n考生作答：${answerMap.get(sq.index) || '（未作答）'}`
     ).join('\n\n');
@@ -479,7 +471,7 @@ export class CasesService {
        { role: 'user', content: prompt }],
       { temperature: 0.4, maxTokens: 2048 },
     );
-    const stored = JSON.stringify({ model: process.env.AI_MODEL || cfg?.model || '', generatedAt: new Date().toISOString(), analysis: result });
+    const stored = JSON.stringify({ model: aiEnvConfig().model, generatedAt: new Date().toISOString(), analysis: result });
     const updated = await this.records.createQueryBuilder()
       .update(CaseRecord)
       .set({ aiAnalysis: stored })
@@ -530,7 +522,7 @@ export class CasesController {
 
 /* ---------- Module ---------- */
 @Module({
-  imports: [TypeOrmModule.forFeature([CaseQuestion, CaseRecord, AiConfig])],
+  imports: [TypeOrmModule.forFeature([CaseQuestion, CaseRecord])],
   controllers: [CasesController],
   providers: [CasesService],
 })

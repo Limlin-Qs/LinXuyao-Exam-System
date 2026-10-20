@@ -1,4 +1,4 @@
-import { createParamDecorator, ExecutionContext, Injectable, CanActivate, SetMetadata, UnauthorizedException, BadGatewayException, Logger } from '@nestjs/common';
+import { createParamDecorator, ExecutionContext, Injectable, CanActivate, SetMetadata, UnauthorizedException, BadGatewayException, BadRequestException, Logger } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { PassportStrategy } from '@nestjs/passport';
@@ -173,12 +173,41 @@ export async function recordOutcome(
 /* ---------- AI 统一适配器（OpenAI 兼容协议） ---------- */
 export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string; }
 
+/**
+ * #12 AI 配置收敛：唯一配置源是 backend/.env（AI_API_KEY 必填，AI_BASE_URL / AI_MODEL 可选）。
+ * 数据库 ai_configs 不再作为覆盖路径，前端只读展示状态。
+ */
+export function aiEnvConfig() {
+  const apiKey = process.env.AI_API_KEY || '';
+  return {
+    baseUrl: process.env.AI_BASE_URL || 'https://api.deepseek.com',
+    model: process.env.AI_MODEL || 'deepseek-chat',
+    apiKey,
+    // 脱敏尾号：只暴露最后 4 位，用于状态展示与报错诊断对齐
+    apiKeyTail: apiKey ? `••••${apiKey.slice(-4)}` : '',
+  };
+}
+
+export function envAiClient(): AIClient {
+  const c = aiEnvConfig();
+  if (!c.apiKey) throw new BadRequestException('AI 未配置：请在 backend/.env 设置 AI_API_KEY（可选 AI_BASE_URL / AI_MODEL）并重启后端');
+  return new AIClient(c);
+}
+
 export class AIClient {
   private static readonly logger = new Logger('AIClient');
 
   constructor(private opts: { baseUrl: string; apiKey?: string; model: string }) {}
 
   private endpoint() { return this.opts.baseUrl.replace(/\/+$/, '') + '/chat/completions'; }
+
+  /** 报错诊断信息：模型 @ 服务 + key 尾号（脱敏，不回显完整密钥与上游正文） */
+  private diag() {
+    let host = this.opts.baseUrl;
+    try { host = new URL(this.opts.baseUrl).host; } catch { /* 非法地址时原样展示 */ }
+    const tail = this.opts.apiKey ? `••••${this.opts.apiKey.slice(-4)}` : '未配置';
+    return `${this.opts.model} @ ${host}（key ${tail}）`;
+  }
 
   async chat(messages: ChatMsg[], opts: { temperature?: number; maxTokens?: number; json?: boolean } = {}): Promise<string> {
     const body: any = { model: this.opts.model, messages, temperature: opts.temperature ?? 0.7, max_tokens: opts.maxTokens ?? 2048 };
@@ -189,13 +218,18 @@ export class AIClient {
     try {
       res = await fetch(this.endpoint(), { method: 'POST', headers, body: JSON.stringify(body) });
     } catch {
-      AIClient.logger.warn('AI 服务连接失败');
-      throw new BadGatewayException('AI 服务连接失败，请稍后重试');
+      AIClient.logger.warn(`AI 服务连接失败 ${this.diag()}`);
+      throw new BadGatewayException(`AI 服务连接失败：${this.diag()}，请检查 AI_BASE_URL 与网络`);
     }
     if (!res.ok) {
       // 上游响应正文不写入日志或错误信息（可能含敏感内容），只保留状态码
-      AIClient.logger.warn(`AI 调用失败 HTTP ${res.status}`);
-      throw new BadGatewayException(`AI 服务调用失败（HTTP ${res.status}），请检查服务端 AI 配置`);
+      AIClient.logger.warn(`AI 调用失败 HTTP ${res.status} ${this.diag()}`);
+      const hint = res.status === 401 || res.status === 403
+        ? `鉴权失败，请检查 .env 中 AI_API_KEY 是否正确（当前 ${this.diag()}）`
+        : res.status === 404
+          ? `服务地址或模型不存在，请检查 AI_BASE_URL / AI_MODEL（当前 ${this.diag()}）`
+          : res.status === 429 ? '触发上游限流，请稍后重试' : '上游服务异常，请稍后重试';
+      throw new BadGatewayException(`AI 调用失败（HTTP ${res.status}）：${hint}`);
     }
     let data: any;
     try {

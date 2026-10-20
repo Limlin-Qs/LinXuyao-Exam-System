@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import * as bcrypt from 'bcryptjs';
-import { entities, User, QuestionBank, Question, Exam, ExamPaper, AiConfig, CaseQuestion } from './entities';
+import { entities, User, QuestionBank, Question, Exam, ExamPaper, CaseQuestion } from './entities';
 
 const DB = process.env.DB_FILE || 'data/exam.sqlite';
 mkdirSync(dirname(DB), { recursive: true });
@@ -88,9 +88,7 @@ async function main() {
     await ds.getRepository(QuestionBank).save(bank);
     console.log(`已导入示例题库《${bank.name}》，共 ${sample.length} 题`);
   }
-  // 默认 AI 配置
-  const cfg = await ds.getRepository(AiConfig).findOneBy({ isDefault: 1 });
-  if (!cfg) await ds.getRepository(AiConfig).save({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', apiKey: '', model: 'deepseek-chat', enabled: 1, isDefault: 1 });
+  // AI 配置不再入库：唯一配置源是 backend/.env（#12 配置收敛）
   // 示例考试
   const exam = await ds.getRepository(Exam).findOneBy({ name: '软考模拟（示例）' });
   if (!exam) {

@@ -14,8 +14,8 @@ import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeo
 import { Repository, DataSource, In } from 'typeorm';
 import { IsString, IsNumber, IsArray, IsOptional, IsInt, Min, Max, Length, ArrayMaxSize, ValidateNested, IsIn, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
-import { EssayQuestion, EssayRecord, AiConfig } from './entities';
-import { JwtAuthGuard, CurrentUser, AIClient, toArr, toJson, isCaseExamPoolEligible, REAL_EXAM_SOURCE } from './common';
+import { EssayQuestion, EssayRecord } from './entities';
+import { JwtAuthGuard, CurrentUser, AIClient, aiEnvConfig, envAiClient, toArr, toJson, isCaseExamPoolEligible, REAL_EXAM_SOURCE } from './common';
 
 /* ---------- DTO ---------- */
 class OutlineItemDto {
@@ -103,7 +103,6 @@ export class EssaysService {
   constructor(
     @InjectRepository(EssayQuestion) private essays: Repository<EssayQuestion>,
     @InjectRepository(EssayRecord) private records: Repository<EssayRecord>,
-    @InjectRepository(AiConfig) private cfgs: Repository<AiConfig>,
     @InjectDataSource() private dataSource: DataSource,
   ) {}
 
@@ -426,14 +425,9 @@ export class EssaysService {
     };
   }
 
-  private async getAiClient(): Promise<AIClient> {
-    const envKey = process.env.AI_API_KEY || '';
-    if (envKey) {
-      return new AIClient({ baseUrl: process.env.AI_BASE_URL || 'https://api.deepseek.com', apiKey: envKey, model: process.env.AI_MODEL || 'deepseek-chat' });
-    }
-    const c = await this.cfgs.findOne({ where: { isDefault: 1, enabled: 1 } });
-    if (!c || !c.apiKey) throw new BadRequestException('请先在 AI 助手页配置 API Key，或在 backend/.env 中设置 AI_API_KEY');
-    return new AIClient({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.model });
+  private getAiClient(): AIClient {
+    // #12 配置收敛：唯一来源 backend/.env（共享 envAiClient，不再读 DB 配置）
+    return envAiClient();
   }
 
   /**
@@ -446,8 +440,7 @@ export class EssaysService {
     if (rec.status === 'in_progress') throw new BadRequestException('请先提交正文再请求 AI 点评');
     if (rec.aiFeedback) throw new BadRequestException('AI 点评已存在，不会覆盖历史结果');
     const snap = toJson(rec.snapshotJson, {}) as EssaySnapshot;
-    const ai = await this.getAiClient();
-    const cfg = await this.cfgs.findOne({ where: { isDefault: 1 } });
+    const ai = this.getAiClient();
     const requirements = (snap.requirements || []).map((r, i) => `${i + 1}. ${r}`).join('\n');
     const prompt = [
       `你是系统架构设计师考试的论文阅卷专家。请评审以下论文，只做点评与建议，不得替考生改写或代写正文。`,
@@ -463,7 +456,7 @@ export class EssaysService {
        { role: 'user', content: prompt }],
       { temperature: 0.4, maxTokens: 3072 },
     );
-    const stored = JSON.stringify({ model: process.env.AI_MODEL || cfg?.model || '', generatedAt: new Date().toISOString(), analysis: result });
+    const stored = JSON.stringify({ model: aiEnvConfig().model, generatedAt: new Date().toISOString(), analysis: result });
     const updated = await this.records.createQueryBuilder()
       .update(EssayRecord)
       .set({ aiFeedback: stored })
@@ -507,7 +500,7 @@ export class EssaysController {
 
 /* ---------- Module ---------- */
 @Module({
-  imports: [TypeOrmModule.forFeature([EssayQuestion, EssayRecord, AiConfig])],
+  imports: [TypeOrmModule.forFeature([EssayQuestion, EssayRecord])],
   controllers: [EssaysController],
   providers: [EssaysService],
 })

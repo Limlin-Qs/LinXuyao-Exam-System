@@ -1,9 +1,9 @@
-import { Module, Controller, Get, Put, Post, Body, Injectable, UseGuards, NotFoundException, BadRequestException, ForbiddenException, ParseIntPipe } from '@nestjs/common';
+import { Module, Controller, Get, Post, Body, Injectable, UseGuards, NotFoundException, BadRequestException, ForbiddenException, BadGatewayException } from '@nestjs/common';
 import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Repository, DataSource, In } from 'typeorm';
 import { ArrayMaxSize, IsArray, IsBoolean, IsInt, Min, IsOptional } from 'class-validator';
-import { AiConfig, Question, QuestionStat, QuestionBank, Exam, ExamPaper } from './entities';
-import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, AIClient, toArr, toJson, isExamPoolEligible } from './common';
+import { Question, QuestionStat, QuestionBank, Exam, ExamPaper } from './entities';
+import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, AIClient, aiEnvConfig, envAiClient, toArr, toJson, isExamPoolEligible } from './common';
 import { BankAccessService } from './access';
 
 export class PredictDto {
@@ -20,16 +20,12 @@ export class FillAnalysisDto {
 /** AI 生成解析的文本标注（与 aiGenerated「AI 生成·待核实」同款惯例；人工改写后由 updateQuestion 清除标识） */
 export const AI_ANALYSIS_MARKER = '【AI 生成·待核实】';
 
-const DEFAULT_BASE = { deepseek: 'https://api.deepseek.com', openai: 'https://api.openai.com/v1', ollama: 'http://localhost:11434/v1' };
-
-function defaultConfig() {
-  return { provider: 'deepseek', baseUrl: DEFAULT_BASE.deepseek, apiKey: '', model: 'deepseek-chat' };
-}
-
 @Injectable()
 export class AiService {
+  /** 最近一次 AI 调用错误（内存态，重启清空；只存脱敏后的异常消息，不存上游正文） */
+  private lastAiError: { at: string; message: string } | null = null;
+
   constructor(
-    @InjectRepository(AiConfig) private cfgs: Repository<AiConfig>,
     @InjectRepository(Question) private questions: Repository<Question>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
     @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
@@ -39,51 +35,55 @@ export class AiService {
     @InjectDataSource() private dataSource: DataSource,
   ) {}
 
-  async saveConfig(body: any) {
-    let c = await this.cfgs.findOne({ where: { isDefault: 1 } });
-    if (!c) c = this.cfgs.create({ isDefault: 1, provider: 'deepseek', baseUrl: DEFAULT_BASE.deepseek, model: 'deepseek-chat', apiKey: '' });
-    if (body.provider) { c.provider = body.provider; c.baseUrl = body.baseUrl || DEFAULT_BASE[body.provider] || ''; }
-    if (body.model) c.model = body.model;
-    if (body.apiKey !== undefined) c.apiKey = body.apiKey;
-    if (body.baseUrl) c.baseUrl = body.baseUrl;
-    c.enabled = 1;
-    await this.cfgs.save(c);
-    return { provider: c.provider, baseUrl: c.baseUrl, model: c.model, apiKeySet: !!c.apiKey };
-  }
+  /** #12 配置收敛：唯一来源 backend/.env，DB/前端不再有覆盖路径（调用方可用同名方法打桩） */
+  private client(): AIClient { return envAiClient(); }
 
-  private async client(): Promise<AIClient> {
-    // 如果 .env 配了 AI_API_KEY，全部从 .env 读取（key + baseUrl + model）
-    const envKey = process.env.AI_API_KEY || '';
-    if (envKey) {
-      return new AIClient({
-        baseUrl: process.env.AI_BASE_URL || 'https://api.deepseek.com',
-        apiKey: envKey,
-        model: process.env.AI_MODEL || 'deepseek-chat',
-      });
+  /** 统一出口：记录最近一次 AI 调用错误供状态页展示 */
+  private async callAi(ai: AIClient, messages: Parameters<AIClient['chat']>[0], opts: Parameters<AIClient['chat']>[1] = {}): Promise<string> {
+    try {
+      return await ai.chat(messages, opts);
+    } catch (e: any) {
+      this.lastAiError = { at: new Date().toISOString(), message: e?.message || 'AI 调用失败' };
+      throw e;
     }
-    // 否则从数据库读取
-    const c = await this.cfgs.findOne({ where: { isDefault: 1, enabled: 1 } });
-    if (!c || !c.apiKey) throw new BadRequestException('请先在 AI 助手页配置 API Key，或在 backend/.env 中设置 AI_API_KEY');
-    return new AIClient({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.model });
   }
 
+  async callAiJson(ai: AIClient, messages: Parameters<AIClient['chat']>[0], opts: Parameters<AIClient['chat']>[1] = {}): Promise<any> {
+    const text = await this.callAi(ai, messages, { ...opts, json: true });
+    try {
+      return JSON.parse(text);
+    } catch {
+      this.lastAiError = { at: new Date().toISOString(), message: 'AI 未返回合法 JSON' };
+      throw new BadGatewayException('AI 未返回合法 JSON，请稍后重试');
+    }
+  }
+
+  /** 只读 AI 状态：模型 / 服务地址 / key 掩码尾号 / 最近错误。密钥本体永不返回 */
   async getConfig() {
-    const c = await this.cfgs.findOne({ where: { isDefault: 1 } });
-    const envKeySet = !!process.env.AI_API_KEY;
-    const dbKeySet = !!c?.apiKey;
-    const keySource = envKeySet ? 'env' : (dbKeySet ? 'database' : 'none');
-    // key 来自 .env 时，展示 .env 的配置值（不展示数据库旧值）
-    if (keySource === 'env') {
-      return {
-        provider: 'custom',
-        baseUrl: process.env.AI_BASE_URL || 'https://api.deepseek.com',
-        model: process.env.AI_MODEL || 'deepseek-chat',
-        apiKeySet: true,
-        keySource: 'env',
-      };
+    const c = aiEnvConfig();
+    return {
+      baseUrl: c.baseUrl,
+      model: c.model,
+      apiKeySet: !!c.apiKey,
+      apiKeyTail: c.apiKeyTail,
+      keySource: c.apiKey ? 'env' : 'none',
+      lastError: this.lastAiError,
+    };
+  }
+
+  /** 连通性测试：发一条最小对话，结构化返回成功/失败与延迟，不抛 502（状态页按钮用） */
+  async testConnectivity() {
+    const ai = this.client();
+    const started = Date.now();
+    try {
+      await this.callAi(ai, [
+        { role: 'system', content: '你是连通性测试助手。' },
+        { role: 'user', content: '请只回复：ok' },
+      ], { temperature: 0, maxTokens: 8 });
+      return { ok: true, latencyMs: Date.now() - started, model: aiEnvConfig().model, baseUrl: aiEnvConfig().baseUrl, apiKeyTail: aiEnvConfig().apiKeyTail };
+    } catch (e: any) {
+      return { ok: false, latencyMs: Date.now() - started, model: aiEnvConfig().model, baseUrl: aiEnvConfig().baseUrl, apiKeyTail: aiEnvConfig().apiKeyTail, error: e?.message || 'AI 调用失败' };
     }
-    const base = c ? { provider: c.provider, baseUrl: c.baseUrl, model: c.model } : defaultConfig();
-    return { ...base, apiKeySet: dbKeySet, keySource };
   }
 
   private typeName(t: string) { return ({ single: '单选题', multiple: '多选题', judge: '判断题', fill: '填空题', essay: '简答题' } as any)[t] || t; }
@@ -103,7 +103,7 @@ export class AiService {
       body.userAnswer ? `【我的作答】${body.userAnswer}` : '',
       q.analysis ? `【题库解析】${q.analysis}` : '',
     ].filter(Boolean).join('\n');
-    const content = await ai.chat([{ role: 'system', content: '你是一个耐心、严谨的考试辅导老师。' }, { role: 'user', content: prompt }], { temperature: 0.4 });
+    const content = await this.callAi(ai, [{ role: 'system', content: '你是一个耐心、严谨的考试辅导老师。' }, { role: 'user', content: prompt }], { temperature: 0.4 });
     return { explanation: content };
   }
 
@@ -141,7 +141,7 @@ export class AiService {
         q.optionsJson ? `【选项】${toArr(q.optionsJson).map(o => `${o.key}. ${o.text}`).join('\n')}` : '',
         `【标准答案】${q.answer}`,
       ].filter(Boolean).join('\n');
-      const text = await ai.chat([{ role: 'system', content: '你是一个耐心、严谨的考试辅导老师。' }, { role: 'user', content: prompt }], { temperature: 0.4 });
+      const text = await this.callAi(ai, [{ role: 'system', content: '你是一个耐心、严谨的考试辅导老师。' }, { role: 'user', content: prompt }], { temperature: 0.4 });
       q.analysis = `${AI_ANALYSIS_MARKER}\n${text.trim()}`;
       q.analysisAiGenerated = 1;
       generated.push({ questionId: q.id, analysis: q.analysis });
@@ -162,7 +162,7 @@ export class AiService {
       `必须返回严格 JSON：{"questions":[{"type":"single|multiple|judge|fill|essay","content":"题干","options":[{"key":"A","text":"选项"}]或null,"answer":"答案（多选用英文逗号分隔；判断为 正确/错误；填空多空用 | 分隔）","analysis":"解析","difficulty":1-5,"tags":["知识点标签"]}]}`,
       `要求：题干严谨无歧义，答案唯一，解析详细，标签用 2-4 个短词概括考查知识点。`,
     ].join('\n');
-    const data = await ai.chatJSON([{ role: 'system', content: '你是严谨的出题专家，只输出 JSON。' }, { role: 'user', content: prompt }], { temperature: 0.8, maxTokens: 4096 });
+    const data = await this.callAiJson(ai, [{ role: 'system', content: '你是严谨的出题专家，只输出 JSON。' }, { role: 'user', content: prompt }], { temperature: 0.8, maxTokens: 4096 });
     const items = Array.isArray(data.questions) ? data.questions : [];
     if (!items.length) throw new BadRequestException('AI 未返回有效题目');
     const created: any[] = [];
@@ -201,7 +201,7 @@ export class AiService {
       try {
         const ai = await this.client();
         const top = hotQuestions.slice(0, 10).map(h => `${h.content}（热度${h.heatScore}，正确率${h.correctRate}%）`).join('\n');
-        aiAnalysis = await ai.chat([
+        aiAnalysis = await this.callAi(ai, [
           { role: 'system', content: '你是考试押题分析专家。' },
           { role: 'user', content: `基于以下题目热度与知识点统计，分析薄弱点并给出押题建议（重点知识点、易考题型、复习建议），200字内。\n【热门题目】\n${top || '暂无作答数据'}\n【知识点热度】\n${tagHeat.map(t => `${t.tag}: ${t.heat}`).join('，') || '暂无'}` },
         ], { temperature: 0.5 });
@@ -235,7 +235,7 @@ export class AiController {
   @Roles('admin')
   @Get('config') getConfig() { return this.svc.getConfig(); }
   @Roles('admin')
-  @Put('config') saveConfig(@Body() b: any) { return this.svc.saveConfig(b); }
+  @Post('test') test() { return this.svc.testConnectivity(); }
   @Post('explain') explain(@CurrentUser() u: any, @Body() b: any) { return this.svc.explain(u.id, u.role, b); }
   @Post('fill-analysis') fillAnalysis(@CurrentUser() u: any, @Body() b: FillAnalysisDto) { return this.svc.fillAnalysis(u.id, u.role, b); }
   @Post('generate') generate(@CurrentUser() u: any, @Body() b: any) { return this.svc.generate(u.id, u.role, b); }
@@ -243,7 +243,7 @@ export class AiController {
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([AiConfig, Question, QuestionStat, QuestionBank, Exam, ExamPaper])],
+  imports: [TypeOrmModule.forFeature([Question, QuestionStat, QuestionBank, Exam, ExamPaper])],
   controllers: [AiController],
   providers: [AiService],
 })

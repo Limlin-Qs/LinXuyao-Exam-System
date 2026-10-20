@@ -56,18 +56,12 @@
         <el-result :icon="r.score >= 60 ? 'success' : 'error'" :title="`得分 ${r.score}`" :sub-title="`答对 ${r.correctCount} / ${r.totalCount} 题`" style="padding:10px 0" />
         <div style="flex:1;padding-top:8px">
           <div v-for="(it, i) in r.result" :key="i" class="result-item">
-            <div class="flex gap">
-              <el-tag size="small" :type="it.isCorrect === true ? 'success' : it.isCorrect === false ? 'danger' : 'info'">
-                {{ it.isCorrect === true ? '✓' : it.isCorrect === false ? '✗' : '待判' }}
-              </el-tag>
-              <span style="flex:1">{{ it.content || qShort(i) }}</span>
-              <el-button size="small" text type="primary" @click="aiExplain(it)">AI 讲解</el-button>
-            </div>
-            <div v-if="it.isCorrect === false" class="text-muted" style="margin-top:4px">
-              你的答案：<b style="color:#f56c6c">{{ it.userAnswer || '未作答' }}</b>
-              <span style="margin-left:10px">正确答案：<b style="color:#67c23a">{{ it.correctAnswer }}</b></span>
-            </div>
-            <div v-if="it.analysis" class="text-muted" style="margin-top:2px">解析：{{ it.analysis }}</div>
+            <AnswerFeedback :content="it.content || `第 ${i + 1} 题`" :type="it.type" :options="it.options"
+              :answer="it.correctAnswer" :analysis="it.analysis" :user-answer="it.userAnswer" :is-correct="it.isCorrect">
+              <template #extra>
+                <el-button size="small" text type="primary" @click="aiExplain(it)">AI 讲解</el-button>
+              </template>
+            </AnswerFeedback>
           </div>
         </div>
       </div>
@@ -85,6 +79,7 @@ import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import api from '../api';
 import QuestionPlayer from './QuestionPlayer.vue';
+import AnswerFeedback from '../components/AnswerFeedback.vue';
 
 const route = useRoute();
 const banks = ref<any[]>([]);
@@ -100,7 +95,6 @@ const aiText = ref('');
 const sessionId = ref(0);
 
 const modeName = (m: string) => ({ random: '随机练习', sequential: '顺序练习', wrong: '错题练习', recite: '背题模式' }[m] || m);
-const qShort = (i: number) => `第 ${i + 1} 题`;
 
 async function start() {
   if (!cfg.bankId) return ElMessage.warning('请选择题库');

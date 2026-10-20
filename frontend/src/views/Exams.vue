@@ -19,13 +19,9 @@
           </template>
         </el-result>
         <div v-for="(it, i) in playResult.result" :key="i" class="exam-result">
-          <div class="flex gap">
-            <el-tag size="small" :type="it.isCorrect === true ? 'success' : 'danger'">{{ it.isCorrect === true ? '✓' : '✗' }}</el-tag>
-            <span style="flex:1">{{ it.content }}</span>
-            <el-tag size="small">{{ it.score }}分</el-tag>
-          </div>
-          <div class="text-muted mt">你的答案：{{ it.userAnswer || '未作答' }}（正确答案：{{ it.correctAnswer }}）</div>
-          <div v-if="it.analysis" class="text-muted mt">解析：{{ it.analysis }}</div>
+          <AnswerFeedback :content="it.content" :type="it.type" :options="it.options"
+            :answer="it.correctAnswer" :analysis="it.analysis" :user-answer="it.userAnswer"
+            :is-correct="it.isCorrect" :score="it.score" />
         </div>
       </div>
     </template>
@@ -116,6 +112,7 @@ import { ElMessage } from 'element-plus';
 import api from '../api';
 import { useUserStore } from '../store';
 import QuestionPlayer from './QuestionPlayer.vue';
+import AnswerFeedback from '../components/AnswerFeedback.vue';
 
 const store = useUserStore();
 const banks = ref<any[]>([]);

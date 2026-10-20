@@ -111,7 +111,8 @@ export class PracticeService {
         if (ok === true) correct++;
         await answerRepo.save(answerRepo.create({ sessionId: session.id, questionId: q.id, userAnswer: ua, isCorrect: ok == null ? null : ok ? 1 : 0, answeredAt: new Date() }));
         await recordOutcome(manager, userId, q.bankId, q as any, ok);
-        result.push({ questionId: q.id, isCorrect: ok, correctAnswer: q.answer, analysis: q.analysis, userAnswer: ua });
+        // #9 判分反馈回显：带上题干/题型/选项文本，前端逐题显示「我的作答/正确答案」选项内容而非字母
+        result.push({ questionId: q.id, isCorrect: ok, content: q.content, type: q.type, options: q.options ?? [], correctAnswer: q.answer, analysis: q.analysis, userAnswer: ua });
       }
 
       session.correctCount = correct;

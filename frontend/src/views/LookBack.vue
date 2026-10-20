@@ -114,17 +114,9 @@
         得分 {{ detailSession.score }} · 用时 {{ formatTime(detailUsedSeconds) }} · {{ formatDate(detailSession.startedAt) }}
       </div>
       <div v-for="(it, i) in detailResult" :key="i" class="detail-item">
-        <div class="flex gap">
-          <el-tag size="small" :type="it.isCorrect === 1 ? 'success' : it.isCorrect === 0 ? 'danger' : 'info'">
-            {{ it.isCorrect === 1 ? '✓' : it.isCorrect === 0 ? '✗' : '待判' }}
-          </el-tag>
-          <span style="flex:1">{{ it.question?.content || `第 ${i + 1} 题（已删除）` }}</span>
-        </div>
-        <div class="text-muted mt" style="font-size:13px">
-          我的答案：<b :style="{ color: it.isCorrect === 1 ? '#67c23a' : '#f56c6c' }">{{ it.userAnswer || '未作答' }}</b>
-          <span v-if="it.question?.answer" style="margin-left:12px">正确答案：<b style="color:#67c23a">{{ it.question.answer }}</b></span>
-        </div>
-        <div v-if="it.question?.analysis" class="text-muted mt" style="font-size:13px">解析：{{ it.question.analysis }}</div>
+        <AnswerFeedback :content="it.question?.content || `第 ${i + 1} 题（已删除）`" :type="it.question?.type"
+          :options="it.question?.options" :answer="it.question?.answer" :analysis="it.question?.analysis"
+          :user-answer="it.userAnswer" :is-correct="it.isCorrect" />
       </div>
     </el-dialog>
   </div>
@@ -134,6 +126,7 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import AnswerFeedback from '../components/AnswerFeedback.vue';
 
 const tab = ref('records');
 

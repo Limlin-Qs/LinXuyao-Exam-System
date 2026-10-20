@@ -125,6 +125,30 @@ describe('PracticeService', () => {
     });
   });
 
+  describe('#9 判分反馈回显选项文本', () => {
+    test('submit() 结果逐题带题干/题型/选项文本与作答快照', async () => {
+      const res = await service.start(userId, 'admin', { bankId, mode: 'sequential', count: 3 });
+      const result = await service.submit(userId, {
+        sessionId: res.session.id,
+        answers: [
+          { questionId: res.questions[0].id, userAnswer: 'B' }, // 答错：反馈需能回显错误选项与正确选项的文本
+          { questionId: res.questions[1].id, userAnswer: '正确' },
+          { questionId: res.questions[2].id, userAnswer: 'B' },
+        ],
+      });
+      const wrong = result.result[0];
+      expect(wrong.content).toBe('Q1');
+      expect(wrong.type).toBe('single');
+      expect(wrong.options).toEqual([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]);
+      expect(wrong.userAnswer).toBe('B');
+      expect(wrong.correctAnswer).toBe('A');
+      // 判断题无选项数组：返回空数组，前端按「正确/错误」固定展开
+      const judge = result.result[1];
+      expect(judge.type).toBe('judge');
+      expect(judge.options).toEqual([]);
+    });
+  });
+
   describe('TASK-005: 提交幂等', () => {
     test('首次提交正常完成', async () => {
       const res = await service.start(userId, 'admin', { bankId, mode: 'sequential', count: 1 });

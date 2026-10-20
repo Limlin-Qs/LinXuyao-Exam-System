@@ -39,17 +39,12 @@
           </div>
         </template>
 
-        <!-- 提交后：显示答案 + 服务端判分结果 -->
+        <!-- 提交后：选项文本 + 我的作答/正确答案角标 + 服务端判分结果 -->
         <template v-else>
-          <div class="answer-box mb">
-            <div class="flex gap">
-              <span><b>正确答案：</b>{{ cur.question?.answer }}</span>
-              <el-tag v-if="serverResult" size="small"
-                :type="serverResult.isCorrect === true ? 'success' : serverResult.isCorrect === false ? 'danger' : 'info'">
-                {{ serverResult.isCorrect === true ? '✓ 答对' : serverResult.isCorrect === false ? '✗ 答错' : '待评' }}
-              </el-tag>
-            </div>
-            <div v-if="cur.question?.analysis" class="mt"><b>解析：</b>{{ cur.question?.analysis }}</div>
+          <div class="mb">
+            <AnswerFeedback :type="cur.question?.type" :options="cur.question?.options"
+              :answer="cur.question?.answer" :analysis="cur.question?.analysis"
+              :user-answer="userAnswer" :is-correct="serverResult?.isCorrect" />
             <div v-if="serverResult?.message" class="text-muted mt">{{ serverResult.message }}</div>
           </div>
           <div class="flex gap" style="justify-content:center;padding:10px 0">
@@ -65,6 +60,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import AnswerFeedback from '../components/AnswerFeedback.vue';
 
 const list = ref<any[]>([]);
 const dueCount = ref(0);
@@ -124,7 +120,3 @@ function next() {
 
 onMounted(load);
 </script>
-
-<style scoped>
-.answer-box { background: #f0f9eb; border: 1px solid #b3e19d; border-radius: 8px; padding: 12px 14px; }
-</style>

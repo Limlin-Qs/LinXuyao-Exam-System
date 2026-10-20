@@ -1,37 +1,50 @@
 <template>
   <div class="page">
-    <div class="between mb">
-      <div class="flex gap">
+    <!-- #10 排版：页头两行——标题+统计横排一行，筛选与操作按钮一行，全部可换行不横向滚动 -->
+    <div class="q-header mb">
+      <div class="flex gap mb" style="flex-wrap:wrap;min-width:0">
         <el-button @click="$router.back()"><el-icon><Back /></el-icon> 返回</el-button>
-        <b>{{ bankName }}</b>
-        <el-select v-model="filters.type" placeholder="全部题型" clearable style="width:120px" @change="page = 1; load()">
-          <el-option label="单选" value="single" /><el-option label="多选" value="multiple" /><el-option label="判断" value="judge" /><el-option label="填空" value="fill" /><el-option label="简答" value="essay" />
-        </el-select>
-        <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:140px" @change="page = 1; load()">
-          <el-option label="AI·待确认" value="pending" /><el-option label="AI·已确认" value="verified" /><el-option label="非 AI 题" value="nonai" />
-          <el-option label="真题·待核实" value="realpending" /><el-option label="真题·已核实" value="realverified" />
-          <el-option label="缺解析" value="noanalysis" />
-        </el-select>
+        <el-tooltip :content="bankName" :disabled="!bankName" placement="top">
+          <b class="q-bank-title">{{ bankName }}</b>
+        </el-tooltip>
+        <span v-if="statsLoaded" class="q-stats-line">
+          <span>待确认 {{ pendingCount }}</span><i>·</i>
+          <span>已确认 {{ verifiedCount }}</span><i>·</i>
+          <span>真题待核实 {{ realPendingCount }}</span><i>·</i>
+          <span>缺解析 {{ missingCount }}</span><i>·</i>
+          <span>可组卷单选 {{ examReadySingle }}</span>
+        </span>
       </div>
-      <div class="flex gap">
-        <span v-if="statsLoaded" class="tag-tip">待确认 {{ pendingCount }} · 已确认 {{ verifiedCount }} · 真题待核实 {{ realPendingCount }} · 缺解析 {{ missingCount }} · 可组卷单选 {{ examReadySingle }}</span>
-        <el-button type="warning" plain :disabled="!pendingCount" @click="openReview('ai')">快审待确认（{{ pendingCount }}）</el-button>
-        <el-button type="danger" plain :disabled="!realPendingCount" @click="openReview('real')">快审真题（{{ realPendingCount }}）</el-button>
-        <el-button type="warning" plain :disabled="!missingCount" @click="openFillDlg">AI 补解析（{{ missingCount }}）</el-button>
-        <el-button type="success" plain @click="$router.push(`/banks/${bankId}/scan`)">扫描入库</el-button>
-        <el-dropdown @command="doExport">
-          <el-button type="primary" plain :disabled="exporting">
-            导出题目<el-icon class="el-icon--right"><Download /></el-icon>
-          </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="json">导出 JSON（无损，可回灌导入）</el-dropdown-item>
-              <el-dropdown-item command="txt">导出 TXT（与导入格式互逆）</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button type="primary" plain @click="importDlg = true">批量导入</el-button>
-        <el-button type="primary" @click="openQ()"><el-icon><Plus /></el-icon> 新增题目</el-button>
+      <div class="between" style="flex-wrap:wrap;gap:10px">
+        <div class="flex gap" style="flex-wrap:wrap">
+          <el-select v-model="filters.type" placeholder="全部题型" clearable style="width:120px" @change="page = 1; load()">
+            <el-option label="单选" value="single" /><el-option label="多选" value="multiple" /><el-option label="判断" value="judge" /><el-option label="填空" value="fill" /><el-option label="简答" value="essay" />
+          </el-select>
+          <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:140px" @change="page = 1; load()">
+            <el-option label="AI·待确认" value="pending" /><el-option label="AI·已确认" value="verified" /><el-option label="非 AI 题" value="nonai" />
+            <el-option label="真题·待核实" value="realpending" /><el-option label="真题·已核实" value="realverified" />
+            <el-option label="缺解析" value="noanalysis" />
+          </el-select>
+        </div>
+        <div class="flex gap" style="flex-wrap:wrap">
+          <el-button type="warning" plain :disabled="!pendingCount" @click="openReview('ai')">快审待确认（{{ pendingCount }}）</el-button>
+          <el-button type="danger" plain :disabled="!realPendingCount" @click="openReview('real')">快审真题（{{ realPendingCount }}）</el-button>
+          <el-button type="warning" plain :disabled="!missingCount" @click="openFillDlg">AI 补解析（{{ missingCount }}）</el-button>
+          <el-dropdown @command="doExport">
+            <el-button type="primary" plain :disabled="exporting">
+              导出题目<el-icon class="el-icon--right"><Download /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="json">导出 JSON（无损，可回灌导入）</el-dropdown-item>
+                <el-dropdown-item command="txt">导出 TXT（与导入格式互逆）</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button type="success" plain @click="$router.push(`/banks/${bankId}/scan`)">扫描入库</el-button>
+          <el-button type="primary" plain @click="importDlg = true">批量导入</el-button>
+          <el-button type="primary" @click="openQ()"><el-icon><Plus /></el-icon> 新增题目</el-button>
+        </div>
       </div>
     </div>
 
@@ -49,7 +62,7 @@
         </el-table-column>
         <el-table-column label="题干" min-width="320">
           <template #default="{ row }">
-            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px">{{ row.content }}</div>
+            <div class="q-content-cell">{{ row.content }}</div>
             <div><span v-for="t in row.tags" :key="t" class="tag-tip">{{ t }}</span></div>
           </template>
         </el-table-column>
@@ -67,10 +80,9 @@
             <el-tag v-else-if="!String(row.analysis || '').trim()" size="small" type="info" effect="plain" style="margin-top:2px">缺解析</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="260" fixed="right">
+        <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button v-if="(row.aiGenerated || row.source === 'real-exam') && !row.verifiedAt" size="small" type="success" plain @click="confirmQ(row)">确认</el-button>
-            <el-button v-if="!String(row.analysis || '').trim()" size="small" type="warning" plain @click="fillOne(row)">AI 补解析</el-button>
             <el-button size="small" @click="openQ(row)">编辑</el-button>
             <el-popconfirm title="确定删除该题？" @confirm="delQ(row)">
               <template #reference><el-button size="small" type="danger" plain>删除</el-button></template>
@@ -432,15 +444,6 @@ const fillCount = ref(10);
 
 function openFillDlg() { fillCount.value = Math.min(10, Math.max(1, missingCount.value)); fillDlg.value = true; }
 
-async function fillOne(row: any) {
-  filling.value = true;
-  try {
-    const r = await api.post('/ai/fill-analysis', { questionIds: [row.id] });
-    ElMessage.success(`已生成 ${r.generated} 条解析（AI 生成·待核实）`);
-    load();
-  } finally { filling.value = false; }
-}
-
 async function doFillBatch() {
   filling.value = true;
   try {
@@ -458,3 +461,11 @@ onMounted(async () => {
   load();
 });
 </script>
+
+<style scoped>
+/* #10 排版：题库标题截断（悬浮显示全名）、统计条横排可换行、题干单元格弹性截断 */
+.q-bank-title { min-width: 0; max-width: 36vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px; }
+.q-stats-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #909399; font-size: 13px; min-width: 0; }
+.q-stats-line i { font-style: normal; color: #c0c4cc; }
+.q-content-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>

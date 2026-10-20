@@ -25,6 +25,9 @@ body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, s
 .stat-card .num { font-size: 30px; font-weight: 700; margin-top: 6px; }
 .stat-card .label { font-size: 13px; opacity: .9; }
 .stat-card .icon { position: absolute; right: 14px; bottom: 10px; font-size: 46px; opacity: .25; }
+.stat-card .sub { font-size: 12px; opacity: .85; margin-top: 2px; }
+.stat-card.clickable { cursor: pointer; transition: transform .15s; }
+.stat-card.clickable:hover { transform: translateY(-2px); }
 
 /* 侧边栏 */
 .aside { width: 216px; background: linear-gradient(180deg, #1f2d3d, #223a5e); color: #c0ccda; height: 100%; overflow-y: auto; }

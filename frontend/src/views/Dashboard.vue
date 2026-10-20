@@ -13,8 +13,10 @@
       <div class="stat-card" style="background:linear-gradient(135deg,#909399,#b1b3b8);flex:1">
         <div class="label">考试均分</div><div class="num">{{ s.avgExamScore }}</div><div class="icon">🏆</div>
       </div>
-      <div class="stat-card" style="background:linear-gradient(135deg,#f56c6c,#f78989);flex:1">
-        <div class="label">待回看（拿不准）</div><div class="num">{{ s.uncertainDue ?? 0 }}</div><div class="icon">🤔</div>
+      <div class="stat-card clickable" style="background:linear-gradient(135deg,#f56c6c,#f78989);flex:1"
+        title="点击进入回看页待回看清单" @click="$router.push({ path: '/lookback', query: { tab: 'uncertain' } })">
+        <div class="label">待回看（拿不准）</div><div class="num">{{ s.uncertainCount ?? 0 }}</div>
+        <div class="sub">到期 {{ s.uncertainDue ?? 0 }} 条 · 点击回看</div><div class="icon">🤔</div>
       </div>
     </div>
 
@@ -24,7 +26,7 @@
         <el-space wrap>
           <el-button type="primary" @click="$router.push('/practice')">开始练习</el-button>
           <el-button type="success" @click="$router.push('/review')" v-if="s.dueCount > 0">今日复习（{{ s.dueCount }}）</el-button>
-          <el-button type="danger" plain @click="$router.push('/lookback')" v-if="(s.uncertainDue ?? 0) > 0">待回看（{{ s.uncertainDue }}）</el-button>
+          <el-button type="danger" plain @click="$router.push({ path: '/lookback', query: { tab: 'uncertain' } })" v-if="(s.uncertainCount ?? 0) > 0">待回看（{{ s.uncertainCount }} 条 · 到期 {{ s.uncertainDue ?? 0 }}）</el-button>
           <el-button type="warning" @click="$router.push('/exams')">模拟考试</el-button>
           <el-button type="info" plain @click="$router.push('/banks')">管理题库</el-button>
           <el-button type="primary" plain @click="$router.push('/points')">我的积分</el-button>
@@ -165,7 +167,7 @@
 import { onMounted, reactive } from 'vue';
 import api from '../api';
 
-const s = reactive({ practiceSessions: 0, correctRate: 0, dueCount: 0, avgExamScore: 0, banks: 0, questions: 0, masteredCount: 0, recent: [] as any[] });
+const s = reactive({ practiceSessions: 0, correctRate: 0, dueCount: 0, avgExamScore: 0, banks: 0, questions: 0, masteredCount: 0, uncertainCount: 0, uncertainDue: 0, recent: [] as any[] });
 const d = reactive({ domains: [] as any[], trend: [] as any[], totals: null as any });
 const caseSummary = reactive({ pendingReview: 0, byType: [] as Array<{ name: string; count: number }> });
 const modeName = (m: string) => ({ random: '随机练习', sequential: '顺序练习', recite: '背题模式', wrong: '错题练习' }[m] || m);

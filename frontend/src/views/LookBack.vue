@@ -123,12 +123,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import api from '../api';
 import AnswerFeedback from '../components/AnswerFeedback.vue';
 
-const tab = ref('records');
+const route = useRoute();
+// #8 首页「待回看」直达：/lookback?tab=uncertain 激活待回看标签页（同页 query 变化也要响应）
+const tab = ref(route.query.tab === 'uncertain' ? 'uncertain' : 'records');
+watch(() => route.query.tab, v => { tab.value = v === 'uncertain' ? 'uncertain' : 'records'; });
 
 /* 练习记录 */
 const records = ref<any[]>([]);

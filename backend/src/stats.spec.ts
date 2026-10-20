@@ -148,4 +148,31 @@ describe('StatsService.dashboard（总览）', () => {
     expect(d.uncertainDue).toBe(0);
     await ds.destroy();
   });
+
+  /** #7 首页待回看口径：N=全部未清除标记，M=已到期；已掌握不计入（新标记 dueAt=次日时 N>0 而 M=0 是正常态） */
+  test('待回看双口径：uncertainCount=未清除总数，uncertainDue=已到期数', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
+        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark]),
+      ],
+      providers: [StatsService],
+    }).compile();
+    const service = moduleRef.get(StatsService);
+    const ds = moduleRef.get(DataSource);
+    const user = await ds.getRepository(User).save({ username: 'dash-u2', password: 'x', role: 'user' });
+    const bank = await ds.getRepository(QuestionBank).save({ name: 'dash-bank2', subject: 'test', visibility: 'shared', ownerId: user.id, tags: '[]' });
+    const q = await ds.getRepository(Question).save({ bankId: bank.id, type: 'single', content: 'q', optionsJson: '[]', answer: 'A', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0 });
+    const marks = await ds.getRepository(UncertainMark).save([
+      { userId: user.id, questionId: q.id, source: 'practice', dueAt: new Date(Date.now() - 86400000) }, // 未到期→已到期
+      { userId: user.id, questionId: q.id, source: 'practice', dueAt: new Date(Date.now() + 86400000) }, // 未掌握但未到期：只计 N
+      { userId: user.id, questionId: q.id, source: 'practice', dueAt: new Date(Date.now() - 86400000), masteredAt: new Date() }, // 已掌握：两个口径都不计
+    ]);
+    expect(marks).toHaveLength(3);
+    const d = await service.dashboard(user.id);
+    expect(d.uncertainCount).toBe(2);
+    expect(d.uncertainDue).toBe(1);
+    await ds.destroy();
+  });
 });

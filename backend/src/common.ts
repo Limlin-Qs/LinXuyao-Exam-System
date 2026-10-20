@@ -1,4 +1,4 @@
-import { createParamDecorator, ExecutionContext, Injectable, CanActivate, SetMetadata, UnauthorizedException } from '@nestjs/common';
+import { createParamDecorator, ExecutionContext, Injectable, CanActivate, SetMetadata, UnauthorizedException, BadGatewayException, Logger } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { PassportStrategy } from '@nestjs/passport';
@@ -174,6 +174,8 @@ export async function recordOutcome(
 export interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string; }
 
 export class AIClient {
+  private static readonly logger = new Logger('AIClient');
+
   constructor(private opts: { baseUrl: string; apiKey?: string; model: string }) {}
 
   private endpoint() { return this.opts.baseUrl.replace(/\/+$/, '') + '/chat/completions'; }
@@ -183,17 +185,34 @@ export class AIClient {
     if (opts.json) body.response_format = { type: 'json_object' };
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.opts.apiKey) headers.Authorization = `Bearer ${this.opts.apiKey}`;
-    const res = await fetch(this.endpoint(), { method: 'POST', headers, body: JSON.stringify(body) });
-    if (!res.ok) {
-      const t = await res.text();
-      throw new Error(`AI 调用失败 HTTP ${res.status}: ${t.slice(0, 300)}`);
+    let res: Response;
+    try {
+      res = await fetch(this.endpoint(), { method: 'POST', headers, body: JSON.stringify(body) });
+    } catch {
+      AIClient.logger.warn('AI 服务连接失败');
+      throw new BadGatewayException('AI 服务连接失败，请稍后重试');
     }
-    const data = await res.json();
+    if (!res.ok) {
+      // 上游响应正文不写入日志或错误信息（可能含敏感内容），只保留状态码
+      AIClient.logger.warn(`AI 调用失败 HTTP ${res.status}`);
+      throw new BadGatewayException(`AI 服务调用失败（HTTP ${res.status}），请检查服务端 AI 配置`);
+    }
+    let data: any;
+    try {
+      data = await res.json();
+    } catch {
+      AIClient.logger.warn(`AI 响应解析失败 HTTP ${res.status}`);
+      throw new BadGatewayException('AI 服务返回了无法解析的响应，请稍后重试');
+    }
     return data?.choices?.[0]?.message?.content ?? '';
   }
 
   async chatJSON(messages: ChatMsg[], opts: { temperature?: number; maxTokens?: number } = {}): Promise<any> {
     const text = await this.chat(messages, { ...opts, json: true });
-    try { return JSON.parse(text); } catch { throw new Error('AI 未返回合法 JSON：' + text.slice(0, 300)); }
+    try { return JSON.parse(text); } catch {
+      // 不回显模型原文，避免生成内容进入普通日志
+      AIClient.logger.warn('AI 未返回合法 JSON');
+      throw new BadGatewayException('AI 未返回合法 JSON，请稍后重试');
+    }
   }
 }

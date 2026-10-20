@@ -5,6 +5,7 @@ import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { entities } from './entities';
 import { AuthModule } from './auth';
+import { AccessModule } from './access';
 import { BanksModule } from './banks';
 import { PracticeModule } from './practice';
 import { ExamsModule } from './exams';
@@ -15,6 +16,9 @@ import { KbModule } from './kb';
 import { CasesModule } from './cases';
 import { EssaysModule } from './essays';
 import { CardsModule } from './cards';
+import { PointsModule } from './points';
+import { ScanModule } from './scan';
+import { UncertainModule } from './uncertain';
 
 @Module({
   imports: [
@@ -33,6 +37,7 @@ import { CardsModule } from './cards';
       },
     }),
     AuthModule,
+    AccessModule,
     BanksModule,
     PracticeModule,
     ExamsModule,
@@ -43,6 +48,9 @@ import { CardsModule } from './cards';
     CasesModule,
     EssaysModule,
     CardsModule,
+    PointsModule,
+    ScanModule,
+    UncertainModule,
   ],
 })
 export class AppModule {}

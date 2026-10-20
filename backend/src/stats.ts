@@ -1,9 +1,10 @@
 import { Module, Controller, Get, Param, Injectable, UseGuards, ParseIntPipe, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
-import { QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat } from './entities';
+import { Repository, In, IsNull, LessThanOrEqual } from 'typeorm';
+import { QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark } from './entities';
 import { JwtAuthGuard, CurrentUser, grade, toArr, toJson } from './common';
+import { BankAccessService } from './access';
 
 // TASK-007 知识域口径：domain = tags[0]（导入题库的约定首标签），无标签归入“未标注”
 const UNTAGGED = '未标注';
@@ -18,6 +19,8 @@ export class StatsService {
     @InjectRepository(WrongQuestion) private wrong: Repository<WrongQuestion>,
     @InjectRepository(ExamRecord) private records: Repository<ExamRecord>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
+    @InjectRepository(UncertainMark) private uncertainMarks: Repository<UncertainMark>,
+    private access: BankAccessService,
   ) {}
 
   async dashboard(userId: number) {
@@ -29,6 +32,12 @@ export class StatsService {
       this.records.findBy({ userId }),
     ]);
     const due = await this.wrong.createQueryBuilder('w').where('w.userId = :uid AND w.dueAt <= :now', { uid: userId, now: new Date() }).getCount();
+    // 需求2：待回看（拿不准未清除）总数与到期数，用于仪表盘提醒
+    const now = new Date();
+    const [uncertainCount, uncertainDue] = await Promise.all([
+      this.uncertainMarks.countBy({ userId, masteredAt: IsNull() }),
+      this.uncertainMarks.count({ where: { userId, masteredAt: IsNull(), dueAt: LessThanOrEqual(now) } }),
+    ]);
     const ans = await this.sessions.createQueryBuilder('s').select('SUM(s.correctCount)', 'c').addSelect('SUM(s.totalCount)', 't').where('s.userId = :uid', { uid: userId }).getRawOne();
     const ex = records.length ? records.reduce((a, r) => a + r.score, 0) / records.length : 0;
     const recent = await this.sessions.createQueryBuilder('s')
@@ -41,17 +50,19 @@ export class StatsService {
       wrongCount: wrongRows.length,
       masteredCount: wrongRows.filter(w => w.mastered === 1).length,
       dueCount: due,
+      uncertainCount,
+      uncertainDue,
       correctRate: ans && ans.t ? Math.round((Number(ans.c) / Number(ans.t)) * 100) : 0,
       examCount: records.length,
       avgExamScore: Math.round(ex * 10) / 10,
-      recent: recent.map((r: any) => ({ id: r.s_id, mode: r.s_mode, totalCount: r.s_totalCount, correctCount: r.s_correctCount, score: r.s_score, createdAt: r.s_createdAt, bankName: r.b_name })),
+      recent: recent.map((r: any) => ({ id: r.s_id, mode: r.s_mode, totalCount: r.s_totalCount, correctCount: r.s_correctCount, score: r.s_score, createdAt: r.s_createdAt, bankName: r.bankName })),
     };
   }
 
   async bankDetail(bankId: number, userId: number, role: string) {
     const bank = await this.banks.findOneBy({ id: bankId });
     if (!bank) throw new NotFoundException('题库不存在');
-    if (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== userId) throw new ForbiddenException('无权查看此题库统计');
+    if (!(await this.access.canRead(bank, userId, role))) throw new ForbiddenException('无权查看此题库统计');
     const [total, stats, questions] = await Promise.all([
       this.questions.countBy({ bankId }),
       this.stats.findBy({ bankId }),
@@ -187,7 +198,7 @@ export class StatsController {
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat])],
+  imports: [TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark])],
   controllers: [StatsController],
   providers: [StatsService],
 })

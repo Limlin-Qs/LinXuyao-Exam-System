@@ -116,8 +116,12 @@ async function start() {
     stage.value = 'play';
   } finally { loading.value = false; }
 }
-async function submit(p: { answers: any; usedSeconds: number }) {
-  const res = await api.post('/practice/submit', { sessionId: sessionId.value, answers: questions.value.map(q => ({ questionId: q.id, userAnswer: p.answers[q.id] || '' })) });
+async function submit(p: { answers: any; usedSeconds: number; uncertain: number[] }) {
+  const res = await api.post('/practice/submit', {
+    sessionId: sessionId.value,
+    answers: questions.value.map(q => ({ questionId: q.id, userAnswer: p.answers[q.id] || '' })),
+    uncertain: p.uncertain || [],
+  });
   Object.assign(r, res);
   stage.value = 'result';
 }

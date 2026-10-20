@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { entities, User, QuestionBank, Question, QuestionStat, Exam, ExamPaper, AiConfig } from './entities';
+import { AccessModule } from './access';
 import { AiService } from './ai';
 
 /** 押题题池口径 v2 固定样例：未确认 AI 题不进热度榜/知识点热度/押题卷；押题卷分值自洽 */
@@ -19,6 +20,7 @@ describe('押题题池口径 v2 - ai.predict', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
         TypeOrmModule.forFeature([AiConfig, Question, QuestionStat, QuestionBank, Exam, ExamPaper]),
       ],
       providers: [AiService],

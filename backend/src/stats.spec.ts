@@ -1,7 +1,8 @@
 import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { entities, User, QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat } from './entities';
+import { entities, User, QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark } from './entities';
+import { AccessModule } from './access';
 import { StatsService } from './stats';
 
 // TASK-007: /stats/domains 按知识域聚合的固定样例测试
@@ -16,7 +17,8 @@ describe('StatsService.domains（知识域掌握度）', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
-        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat]),
+        AccessModule,
+        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark]),
       ],
       providers: [StatsService],
     }).compile();
@@ -119,5 +121,31 @@ describe('StatsService.domains（知识域掌握度）', () => {
     expect(totals).toMatchObject({ attempts: 1, graded: 1, correct: 1 });
     const a = domains.find((d: any) => d.domain === '域A');
     expect(a).toMatchObject({ attempts: 1, correctRate: 100, wrongTotal: 0, dueCount: 0 });
+  });
+});
+
+/** 回归：dashboard recent 的 AS 别名与映射键不一致会导致题库名为空 */
+describe('StatsService.dashboard（总览）', () => {
+  test('recent 带题库名；拿不准计数为 0', async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
+        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark]),
+      ],
+      providers: [StatsService],
+    }).compile();
+    const service = moduleRef.get(StatsService);
+    const ds = moduleRef.get(DataSource);
+    const user = await ds.getRepository(User).save({ username: 'dash-user', password: 'x', role: 'user' });
+    const bank = await ds.getRepository(QuestionBank).save({ name: 'dash-bank', subject: 'test', visibility: 'shared', ownerId: user.id, tags: '[]' });
+    await ds.getRepository(PracticeSession).save({ userId: user.id, bankId: bank.id, mode: 'random', totalCount: 1, correctCount: 1, score: 100 });
+
+    const d = await service.dashboard(user.id);
+    expect(d.recent.length).toBeGreaterThan(0);
+    expect(d.recent[0].bankName).toBe('dash-bank');
+    expect(d.uncertainCount).toBe(0);
+    expect(d.uncertainDue).toBe(0);
+    await ds.destroy();
   });
 });

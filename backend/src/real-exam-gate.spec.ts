@@ -5,6 +5,7 @@ import { entities, User, QuestionBank, Question, QuestionStat, Exam, ExamPaper, 
 import { BanksService } from './banks';
 import { ExamsService } from './exams';
 import { AiService } from './ai';
+import { AccessModule } from './access';
 import { isExamPoolEligible, REAL_EXAM_SOURCE } from './common';
 
 /**
@@ -28,6 +29,7 @@ describe('真题准入闸门 - real exam gate', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
         TypeOrmModule.forFeature([QuestionBank, Question, QuestionStat, Exam, ExamPaper, ExamRecord, WrongQuestion, AiConfig]),
       ],
       providers: [BanksService, ExamsService, AiService],

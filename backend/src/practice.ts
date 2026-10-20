@@ -4,8 +4,10 @@ import { Repository, In, DataSource } from 'typeorm';
 import { IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { PracticeSession, PracticeAnswer, Question, QuestionBank, WrongQuestion, QuestionStat } from './entities';
 import { JwtAuthGuard, CurrentUser, grade, recordOutcome, toArr, toJson } from './common';
+import { BankAccessService } from './access';
+import { recordUncertainMarks } from './uncertain';
 
-const PRACTICE_MODES = ['random', 'sequential', 'wrong', 'recite'];
+const PRACTICE_MODES = ['random', 'sequential', 'recite', 'wrong'];
 const QUESTION_TYPES = ['single', 'multiple', 'judge', 'fill', 'essay'];
 
 // TASK-007: start 接口收敛为 DTO + class-validator（全局 ValidationPipe 已启用）
@@ -18,6 +20,13 @@ export class StartPracticeDto {
   @IsOptional() @IsString() @Matches(/^[^"'\\%]{1,50}$/) domain?: string;
 }
 
+/** 需求2：交卷时携带「拿不准」标记题号（作答中标记、可取消，判分后答对也保留） */
+export class SubmitPracticeDto {
+  @IsInt() sessionId!: number;
+  @IsArray() answers!: { questionId: number; userAnswer: string }[];
+  @IsOptional() @IsArray() @IsInt({ each: true }) uncertain?: number[];
+}
+
 @Injectable()
 export class PracticeService {
   constructor(
@@ -27,13 +36,14 @@ export class PracticeService {
     @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
     @InjectRepository(WrongQuestion) private wrong: Repository<WrongQuestion>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
+    private access: BankAccessService,
     @InjectDataSource() private dataSource: DataSource,
   ) {}
 
   async start(userId: number, role: string, body: { bankId: number; mode?: string; count?: number; types?: string[]; domain?: string }) {
     const bank = await this.banks.findOneBy({ id: body.bankId });
     if (!bank) throw new NotFoundException('题库不存在');
-    if (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== userId) throw new ForbiddenException('无权使用此题库');
+    if (!(await this.access.canRead(bank, userId, role))) throw new ForbiddenException('无权使用此题库');
     const mode = body.mode || 'random';
     const types = Array.isArray(body.types) && body.types.length ? body.types : null;
     const domain = body.domain && body.domain.trim() ? body.domain.trim() : null;
@@ -61,7 +71,7 @@ export class PracticeService {
     return { session: { id: session.id, mode, bankId: body.bankId, bankName: bank.name, totalCount: picked.length }, questions };
   }
 
-  async submit(userId: number, body: { sessionId: number; answers: { questionId: number; userAnswer: string }[] }) {
+  async submit(userId: number, body: { sessionId: number; answers: { questionId: number; userAnswer: string }[]; uncertain?: number[] }) {
     // TASK-005: 会话读取和已交卷检查移入事务，防止并发重复提交
     return this.dataSource.transaction(async (manager) => {
       const sessionRepo = manager.getRepository(PracticeSession);
@@ -109,6 +119,18 @@ export class PracticeService {
       session.endedAt = new Date();
       await sessionRepo.save(session);
 
+      // 需求2：拿不准标记随交卷落库（判分后答对也保留；标记须属于本会话）
+      const uncertainIds = [...new Set((body.uncertain || []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
+      for (const qid of uncertainIds) {
+        if (snapshotQs.length && !snapshotQs.some(q => q.id === qid)) throw new BadRequestException(`题目 ${qid} 不属于本练习会话`);
+      }
+      if (uncertainIds.length) {
+        await recordUncertainMarks(manager, userId, 'practice', uncertainIds.map(qid => {
+          const r = result.find(x => x.questionId === qid);
+          return { questionId: qid, userAnswer: r?.userAnswer ?? '', isCorrect: r?.isCorrect == null ? null : (r.isCorrect ? 1 : 0) };
+        }));
+      }
+
       return { sessionId: session.id, totalCount: session.totalCount, correctCount: correct, score: session.score, result };
     });
   }
@@ -116,20 +138,26 @@ export class PracticeService {
   async history(userId: number) {
     const rows = await this.sessions.createQueryBuilder('s')
       .leftJoin(QuestionBank, 'b', 'b.id = s.bankId')
-      .select(['s.id', 's.mode', 's.totalCount', 's.correctCount', 's.score', 's.startedAt', 's.createdAt', 'b.name AS bankName'])
+      .select(['s.id', 's.mode', 's.totalCount', 's.correctCount', 's.score', 's.startedAt', 's.endedAt', 's.createdAt', 'b.name AS bankName'])
       .where('s.userId = :uid', { uid: userId })
       .orderBy('s.id', 'DESC').limit(50).getRawMany();
-    return rows.map((r: any) => ({ id: r.s_id, mode: r.s_mode, totalCount: r.s_totalCount, correctCount: r.s_correctCount, score: r.s_score, startedAt: r.s_startedAt, bankName: r.b_name }));
+    return rows.map((r: any) => ({
+      id: r.s_id, mode: r.s_mode, totalCount: r.s_totalCount, correctCount: r.s_correctCount, score: r.s_score,
+      startedAt: r.s_startedAt, bankName: r.bankName,
+      // 用时：交卷时间 - 开始时间（需求3 练习记录列表展示）
+      usedSeconds: r.s_startedAt && r.s_endedAt ? Math.max(0, Math.round((new Date(r.s_endedAt).getTime() - new Date(r.s_startedAt).getTime()) / 1000)) : 0,
+    }));
   }
 
   async sessionDetail(userId: number, id: number) {
     const s = await this.sessions.findOneBy({ id, userId });
     if (!s) throw new NotFoundException('会话不存在');
+    const bank = s.bankId ? await this.banks.findOneBy({ id: s.bankId }) : null;
     const ans = await this.answers.findBy({ sessionId: id });
     const qs = await this.questions.findBy({ id: In(ans.map(a => a.questionId)) });
     const qmap = new Map(qs.map(q => [q.id, q]));
     return {
-      session: s,
+      session: { ...s, bankName: bank?.name ?? '' },
       result: ans.map(a => ({ ...a, question: qmap.get(a.questionId) ? { ...qmap.get(a.questionId), options: toArr(qmap.get(a.questionId).optionsJson) } : null })),
     };
   }
@@ -140,7 +168,7 @@ export class PracticeService {
 export class PracticeController {
   constructor(private svc: PracticeService) {}
   @Post('start') start(@CurrentUser() u: any, @Body() b: StartPracticeDto) { return this.svc.start(u.id, u.role, b); }
-  @Post('submit') submit(@CurrentUser() u: any, @Body() b: any) { return this.svc.submit(u.id, b); }
+  @Post('submit') submit(@CurrentUser() u: any, @Body() b: SubmitPracticeDto) { return this.svc.submit(u.id, b); }
   @Get('history') history(@CurrentUser() u: any) { return this.svc.history(u.id); }
   @Get('sessions/:id') detail(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.sessionDetail(u.id, id); }
 }

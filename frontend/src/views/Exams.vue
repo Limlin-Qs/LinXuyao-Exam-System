@@ -166,11 +166,12 @@ async function startExam(row: any) {
   playStage.value = 'play';
   playing.value = true;
 }
-async function submitExam(p: { answers: any; usedSeconds: number }) {
+async function submitExam(p: { answers: any; usedSeconds: number; uncertain: number[] }) {
   const res = await api.post('/exams/submit', {
     recordId,
     usedSeconds: p.usedSeconds,
     answers: playQuestions.value.map(q => ({ questionId: q.questionId, userAnswer: p.answers[q.questionId] || '' })),
+    uncertain: p.uncertain || [],
   });
   Object.assign(playResult, res);
   playStage.value = 'result';

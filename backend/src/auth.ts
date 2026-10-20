@@ -17,7 +17,7 @@ export class AuthService {
   ) {}
 
   private safe(u: User) {
-    return { id: u.id, username: u.username, nickname: u.nickname || u.username, role: u.role };
+    return { id: u.id, username: u.username, nickname: u.nickname || u.username, role: u.role, points: u.points ?? 0 };
   }
   private sign(u: User) {
     return this.jwt.sign({ sub: u.id, username: u.username, role: u.role });

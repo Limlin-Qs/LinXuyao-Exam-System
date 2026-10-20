@@ -13,6 +13,9 @@
       <div class="stat-card" style="background:linear-gradient(135deg,#909399,#b1b3b8);flex:1">
         <div class="label">考试均分</div><div class="num">{{ s.avgExamScore }}</div><div class="icon">🏆</div>
       </div>
+      <div class="stat-card" style="background:linear-gradient(135deg,#f56c6c,#f78989);flex:1">
+        <div class="label">待回看（拿不准）</div><div class="num">{{ s.uncertainDue ?? 0 }}</div><div class="icon">🤔</div>
+      </div>
     </div>
 
     <div class="flex gap" style="margin-bottom:14px">
@@ -21,8 +24,10 @@
         <el-space wrap>
           <el-button type="primary" @click="$router.push('/practice')">开始练习</el-button>
           <el-button type="success" @click="$router.push('/review')" v-if="s.dueCount > 0">今日复习（{{ s.dueCount }}）</el-button>
+          <el-button type="danger" plain @click="$router.push('/lookback')" v-if="(s.uncertainDue ?? 0) > 0">待回看（{{ s.uncertainDue }}）</el-button>
           <el-button type="warning" @click="$router.push('/exams')">模拟考试</el-button>
           <el-button type="info" plain @click="$router.push('/banks')">管理题库</el-button>
+          <el-button type="primary" plain @click="$router.push('/points')">我的积分</el-button>
           <el-button type="primary" plain @click="$router.push('/ai')">AI 押题分析</el-button>
         </el-space>
       </div>

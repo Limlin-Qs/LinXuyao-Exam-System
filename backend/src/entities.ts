@@ -9,6 +9,8 @@ export class User {
   @Column({ default: '' }) nickname: string;
   @Column({ default: 'user' }) role: string; // admin | user
   @Column({ default: 1 }) status: number;
+  // 调优批次1/需求5：积分余额（发放规则见 points.ts POINT_RULES_V1）
+  @Column({ default: 0 }) points: number;
   @CreateDateColumn() createdAt: Date;
   @UpdateDateColumn() updatedAt: Date;
 }
@@ -24,6 +26,8 @@ export class QuestionBank {
   @Column({ nullable: true }) ownerId: number;
   @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组
   @Column({ default: 0 }) questionCount: number;
+  // 调优批次1/需求5：兑换定价；>0 表示该私有题库开放积分兑换（0 = 不可兑换）
+  @Column({ default: 0 }) exchangePoints: number;
   @CreateDateColumn() createdAt: Date;
   @UpdateDateColumn() updatedAt: Date;
 }
@@ -45,6 +49,10 @@ export class Question {
   @Column({ type: 'text', default: '[]' }) tags: string; // JSON 数组
   @Column({ default: 'manual' }) source: string; // manual | import | ai
   @Column({ default: 0 }) aiGenerated: number; // 0/1
+  // 调优批次1：贡献人/上传者（AI 补解析权限与积分发放对象；历史数据为空时回退题库 ownerId）
+  @Column({ type: 'integer', nullable: true }) createdBy: number;
+  // 调优批次1/需求4：解析由 AI 生成标识（「AI 生成·待核实」；人工改写解析后清除）
+  @Column({ default: 0 }) analysisAiGenerated: number; // 0/1
   // TASK-006：AI 生成题人工确认时间（非空 = 已确认，可进正式卷；aiGenerated 标识保留不变）
   @Column({ type: 'datetime', nullable: true }) verifiedAt: Date;
   @CreateDateColumn() createdAt: Date;
@@ -365,4 +373,84 @@ export class DecisionCardAttempt {
   @CreateDateColumn() createdAt: Date;
 }
 
-export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, EssayQuestion, EssayRecord, DecisionCard, DecisionCardAttempt];
+/* ============ 调优批次 1（2026-10-19）：拿不准标记 / 积分 / 扫描入库 ============ */
+
+/** 拿不准标记 + 待回看清单（需求2）：判分后答对也保留，已掌握（masteredAt）退出 SM-2 复习队列 */
+@Entity('uncertain_marks')
+export class UncertainMark {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  // questionId/caseId+subIndex 二选一：练习/考试标记 Question 表题目；案例标记子问题
+  @Index() @Column({ type: 'integer', nullable: true }) questionId: number;
+  @Column({ type: 'integer', nullable: true }) caseId: number;
+  @Column({ type: 'integer', nullable: true }) subIndex: number;
+  @Column({ default: 'practice' }) source: string; // practice | exam | case
+  @Column({ type: 'text', nullable: true }) userAnswer: string; // 标记时我的作答快照
+  @Column({ type: 'integer', nullable: true }) isCorrect: number; // 0/1/null（案例不自动判分）
+  // SM-2 简化调度（复用 common.nextIntervalDays/dueDate，与 review.ts 同口径）
+  @Column({ default: 0 }) reviewCount: number;
+  @Column({ default: 0 }) lapses: number;
+  @Column({ nullable: true }) dueAt: Date;
+  @Column({ nullable: true }) lastReviewAt: Date;
+  @CreateDateColumn() createdAt: Date;
+  @Column({ type: 'datetime', nullable: true }) masteredAt: Date;
+}
+
+/** 积分明细（需求5）；refType: question-verify | bank-exchange | entitlement（占位） */
+@Entity('point_logs')
+export class PointLog {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  @Column() delta: number; // 正=获得，负=消耗
+  @Column({ type: 'text', default: '' }) reason: string;
+  @Column({ default: '' }) refType: string;
+  @Column({ type: 'integer', nullable: true }) refId: number;
+  @CreateDateColumn() createdAt: Date;
+}
+
+/** 积分兑换解锁记录（需求5）：(userId, bankId) 幂等 */
+@Entity('bank_unlocks')
+export class BankUnlock {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  @Index() @Column() bankId: number;
+  @Column({ default: 0 }) pointsSpent: number;
+  @CreateDateColumn() createdAt: Date;
+}
+
+/** 扫描入库任务（需求1） */
+@Entity('scan_jobs')
+export class ScanJob {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  @Column() bankId: number;
+  @Column({ type: 'text', default: '' }) fileName: string;
+  @Column({ default: 'pending' }) status: string; // pending | processing | done | failed
+  @Column({ default: 0 }) totalPages: number;
+  @Column({ default: 0 }) questionCount: number;
+  @Column({ default: 0 }) importedCount: number;
+  // 如「检测到灰度扫描件，请用彩色扫描（红笔错题标记无法识别，可人工勾选）」
+  @Column({ type: 'text', nullable: true }) warning: string;
+  @Column({ type: 'text', nullable: true }) error: string;
+  @CreateDateColumn() createdAt: Date;
+  @Column({ type: 'datetime', nullable: true }) finishedAt: Date;
+}
+
+/** 扫描识别条目：kind=question 题目候选 / kind=analysis 待挂接解析（需求1） */
+@Entity('scan_job_items')
+export class ScanJobItem {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() jobId: number;
+  @Column({ default: 'question' }) kind: string; // question | analysis
+  @Column({ type: 'text', default: '' }) questionNo: string;
+  @Column({ type: 'text', default: '' }) rawText: string; // OCR 识别原文
+  @Column({ type: 'text', default: '{}' }) structuredJson: string; // {type,content,options,answer,analysis,difficulty,tags}
+  @Column({ default: 0 }) confidence: number; // 0-100，低置信度在预览页标出
+  @Column({ default: 'pending' }) status: string; // pending | imported | manual | failed
+  @Column({ default: 0 }) wrongMark: number; // 红笔圈中=1，入库时自动进错题本
+  @Column({ type: 'integer', nullable: true }) linkedItemId: number; // analysis 条目人工指定归属的题目条目
+  @Column({ type: 'integer', nullable: true }) questionId: number; // 入库后写回 Question.id
+  @CreateDateColumn() createdAt: Date;
+}
+
+export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, EssayQuestion, EssayRecord, DecisionCard, DecisionCardAttempt, UncertainMark, PointLog, BankUnlock, ScanJob, ScanJobItem];

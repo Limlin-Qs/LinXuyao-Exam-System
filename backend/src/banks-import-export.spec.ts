@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, In } from 'typeorm';
 import { validateSync } from 'class-validator';
 import { entities, User, QuestionBank, Question, QuestionStat } from './entities';
+import { AccessModule } from './access';
 import { BanksService, ImportQuestionsDto } from './banks';
 import { isExamPoolEligible, REAL_EXAM_SOURCE } from './common';
 
@@ -22,6 +23,7 @@ describe('题目导入/导出 - banks import/export', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
         TypeOrmModule.forFeature([QuestionBank, Question, QuestionStat]),
       ],
       providers: [BanksService],

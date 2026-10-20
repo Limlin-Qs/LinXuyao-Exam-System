@@ -10,12 +10,15 @@
         <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:140px" @change="page = 1; load()">
           <el-option label="AI·待确认" value="pending" /><el-option label="AI·已确认" value="verified" /><el-option label="非 AI 题" value="nonai" />
           <el-option label="真题·待核实" value="realpending" /><el-option label="真题·已核实" value="realverified" />
+          <el-option label="缺解析" value="noanalysis" />
         </el-select>
       </div>
       <div class="flex gap">
-        <span v-if="statsLoaded" class="tag-tip">待确认 {{ pendingCount }} · 已确认 {{ verifiedCount }} · 真题待核实 {{ realPendingCount }} · 可组卷单选 {{ examReadySingle }}</span>
+        <span v-if="statsLoaded" class="tag-tip">待确认 {{ pendingCount }} · 已确认 {{ verifiedCount }} · 真题待核实 {{ realPendingCount }} · 缺解析 {{ missingCount }} · 可组卷单选 {{ examReadySingle }}</span>
         <el-button type="warning" plain :disabled="!pendingCount" @click="openReview('ai')">快审待确认（{{ pendingCount }}）</el-button>
         <el-button type="danger" plain :disabled="!realPendingCount" @click="openReview('real')">快审真题（{{ realPendingCount }}）</el-button>
+        <el-button type="warning" plain :disabled="!missingCount" @click="openFillDlg">AI 补解析（{{ missingCount }}）</el-button>
+        <el-button type="success" plain @click="$router.push(`/banks/${bankId}/scan`)">扫描入库</el-button>
         <el-dropdown @command="doExport">
           <el-button type="primary" plain :disabled="exporting">
             导出题目<el-icon class="el-icon--right"><Download /></el-icon>
@@ -60,11 +63,14 @@
             <el-tag v-else-if="row.aiGenerated && !row.verifiedAt" size="small" type="warning">AI·待确认</el-tag>
             <el-tag v-else-if="row.aiGenerated" size="small" type="success">AI·已确认</el-tag>
             <el-tag v-else size="small" type="info" effect="plain">{{ row.source === 'import' ? '导入' : '手动' }}</el-tag>
+            <el-tag v-if="row.analysisAiGenerated" size="small" type="warning" effect="plain" style="margin-top:2px">AI 解析·待核实</el-tag>
+            <el-tag v-else-if="!String(row.analysis || '').trim()" size="small" type="info" effect="plain" style="margin-top:2px">缺解析</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button v-if="(row.aiGenerated || row.source === 'real-exam') && !row.verifiedAt" size="small" type="success" plain @click="confirmQ(row)">确认</el-button>
+            <el-button v-if="!String(row.analysis || '').trim()" size="small" type="warning" plain @click="fillOne(row)">AI 补解析</el-button>
             <el-button size="small" @click="openQ(row)">编辑</el-button>
             <el-popconfirm title="确定删除该题？" @confirm="delQ(row)">
               <template #reference><el-button size="small" type="danger" plain>删除</el-button></template>
@@ -166,6 +172,26 @@
       <template #footer>
         <el-button @click="importDlg = false">取消</el-button>
         <el-button type="primary" :loading="importing" @click="doImport">导入</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- AI 补解析（需求4） -->
+    <el-dialog v-model="fillDlg" title="AI 补解析" width="520px">
+      <el-alert type="info" :closable="false" style="margin-bottom:12px"
+        title="为「缺解析」的题目按需生成解析（贡献人触发，对贡献人免费）"
+        description="生成结果带「AI 生成·待核实」标识，可人工改写；已有解析的题目永远不会被覆盖。单次最多 20 题。" />
+      <el-form label-width="90px">
+        <el-form-item label="当前缺解析">
+          <b>{{ missingCount }} 题</b>
+        </el-form-item>
+        <el-form-item label="本次生成">
+          <el-input-number v-model="fillCount" :min="1" :max="20" />
+          <span class="text-muted" style="margin-left:10px">按列表顺序取前 N 题</span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="fillDlg = false">取消</el-button>
+        <el-button type="primary" :loading="filling" @click="doFillBatch">生成解析</el-button>
       </template>
     </el-dialog>
   </div>
@@ -275,6 +301,7 @@ const qform = reactive<any>({ id: 0, type: 'single', content: '', options: [{ ke
 const pendingCount = ref(0);
 const verifiedCount = ref(0);
 const realPendingCount = ref(0);
+const missingCount = ref(0);
 const examReadySingle = ref(0);
 const statsLoaded = ref(false);
 
@@ -298,6 +325,7 @@ async function load() {
   else if (statusFilter.value === 'nonai') { params.aiGenerated = 0; }
   else if (statusFilter.value === 'realpending') { params.source = 'real-exam'; params.verified = 0; }
   else if (statusFilter.value === 'realverified') { params.source = 'real-exam'; params.verified = 1; }
+  else if (statusFilter.value === 'noanalysis') { params.missingAnalysis = 1; }
   const r = await api.get(`/banks/${bankId}/questions`, { params });
   items.value = r.items;
   total.value = r.total;
@@ -306,10 +334,11 @@ async function load() {
 
 async function loadStats() {
   const cnt = (params: any) => api.get(`/banks/${bankId}/questions`, { params: { page: 1, pageSize: 1, ...params } }).then(r => r.total as number);
-  const [p, v, realPending, nonAiSingle, verifiedAiSingle, unverifiedRealSingle] = await Promise.all([
+  const [p, v, realPending, missing, nonAiSingle, verifiedAiSingle, unverifiedRealSingle] = await Promise.all([
     cnt({ aiGenerated: 1, verified: 0 }),
     cnt({ aiGenerated: 1, verified: 1 }),
     cnt({ source: 'real-exam', verified: 0 }),
+    cnt({ missingAnalysis: 1 }),
     cnt({ type: 'single', aiGenerated: 0 }),
     cnt({ type: 'single', aiGenerated: 1, verified: 1 }),
     cnt({ type: 'single', source: 'real-exam', verified: 0 }),
@@ -317,6 +346,7 @@ async function loadStats() {
   pendingCount.value = p;
   verifiedCount.value = v;
   realPendingCount.value = realPending;
+  missingCount.value = missing;
   // 可组卷单选 = 非 AI 单选（去掉未核实真题） + 已确认 AI 单选 + 已核实真题单选（口径与后端 isExamPoolEligible 一致）
   examReadySingle.value = nonAiSingle - unverifiedRealSingle + verifiedAiSingle;
   statsLoaded.value = true;
@@ -393,6 +423,34 @@ async function doImport() {
     importForm.content = '';
     load();
   } finally { importing.value = false; }
+}
+
+/* AI 补解析（需求4）：贡献人按需触发，已有解析拒绝覆盖（服务端 400） */
+const fillDlg = ref(false);
+const filling = ref(false);
+const fillCount = ref(10);
+
+function openFillDlg() { fillCount.value = Math.min(10, Math.max(1, missingCount.value)); fillDlg.value = true; }
+
+async function fillOne(row: any) {
+  filling.value = true;
+  try {
+    const r = await api.post('/ai/fill-analysis', { questionIds: [row.id] });
+    ElMessage.success(`已生成 ${r.generated} 条解析（AI 生成·待核实）`);
+    load();
+  } finally { filling.value = false; }
+}
+
+async function doFillBatch() {
+  filling.value = true;
+  try {
+    const r = await api.get(`/banks/${bankId}/questions`, { params: { page: 1, pageSize: fillCount.value, missingAnalysis: 1 } });
+    if (!r.items.length) { ElMessage.info('没有缺解析的题目'); return; }
+    const res = await api.post('/ai/fill-analysis', { questionIds: r.items.map((i: any) => i.id) });
+    ElMessage.success(`已生成 ${res.generated} 条解析（AI 生成·待核实）`);
+    fillDlg.value = false;
+    load();
+  } finally { filling.value = false; }
 }
 onMounted(async () => {
   const b = await api.get(`/banks/${bankId}`);

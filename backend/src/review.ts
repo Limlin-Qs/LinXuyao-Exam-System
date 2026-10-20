@@ -3,6 +3,8 @@ import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeo
 import { Repository, In, LessThanOrEqual, DataSource } from 'typeorm';
 import { WrongQuestion, ReviewLog, Question, QuestionStat, QuestionBank } from './entities';
 import { JwtAuthGuard, CurrentUser, toArr, nextIntervalDays, dueDate, recordOutcome, grade } from './common';
+import { BankAccessService } from './access';
+import { advanceUncertainSchedule, UncertainService, UncertainModule } from './uncertain';
 
 @Injectable()
 export class ReviewService {
@@ -12,6 +14,8 @@ export class ReviewService {
     @InjectRepository(Question) private questions: Repository<Question>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
     @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
+    private access: BankAccessService,
+    private uncertain: UncertainService,
     @InjectDataSource() private dataSource: DataSource,
   ) {}
 
@@ -34,14 +38,19 @@ export class ReviewService {
     const rows = await this.wrong.find({ where: { userId, dueAt: LessThanOrEqual(now) }, order: { dueAt: 'ASC' }, take: Math.min(count, 50) });
     const qs = await this.questions.findBy({ id: In(rows.map(r => r.questionId)) });
     const qmap = new Map(qs.map(q => [q.id, q]));
-    return rows.map(w => ({ ...w, question: qmap.get(w.questionId) ? { id: qmap.get(w.questionId)!.id, type: qmap.get(w.questionId)!.type, content: qmap.get(w.questionId)!.content, options: toArr(qmap.get(w.questionId)!.optionsJson), answer: qmap.get(w.questionId)!.answer, analysis: qmap.get(w.questionId)!.analysis } : null }));
+    const wrongDue = rows.map(w => ({ ...w, kind: 'wrong' as const, question: qmap.get(w.questionId) ? { id: qmap.get(w.questionId)!.id, type: qmap.get(w.questionId)!.type, content: qmap.get(w.questionId)!.content, options: toArr(qmap.get(w.questionId)!.optionsJson), answer: qmap.get(w.questionId)!.answer, analysis: qmap.get(w.questionId)!.analysis } : null }));
+    // 需求2：未清除的拿不准标记并入复习队列（仅题目类可作答回看；kind=uncertain）
+    const uncertainDue = (await this.uncertain.due(userId, Math.min(count, 50)))
+      .filter(u => u.questionId && u.question)
+      .map(u => ({ id: u.id, kind: 'uncertain' as const, questionId: u.questionId!, bankId: 0, wrongCount: 0, mastered: 0, reviewCount: 0, dueAt: u.dueAt, question: u.question, uncertainMark: true }));
+    return [...wrongDue, ...uncertainDue].sort((a, b) => new Date(a.dueAt || 0).getTime() - new Date(b.dueAt || 0).getTime()).slice(0, Math.min(count, 50));
   }
 
   async answer(userId: number, role: string, body: { questionId: number; userAnswer: string; rating?: number }) {
     const q = await this.questions.findOneBy({ id: body.questionId });
     if (!q) throw new NotFoundException('题目不存在');
     const bank = await this.banks.findOneBy({ id: q.bankId });
-    if (!bank || (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== userId)) throw new ForbiddenException('无权操作此题目');
+    if (!bank || !(await this.access.canRead(bank, userId, role))) throw new ForbiddenException('无权操作此题目');
 
     // TASK-004: 服务端判分，客户端不能直接指定正确结果
     const isCorrect = grade(q, body.userAnswer || '');
@@ -50,6 +59,7 @@ export class ReviewService {
     if (isCorrect === null) {
       await this.dataSource.transaction(async (manager) => {
         await manager.getRepository(ReviewLog).save({ userId, questionId: q.id, rating: Number(body.rating || 3), reviewedAt: new Date() } as any);
+        await advanceUncertainSchedule(manager, userId, q.id, Number(body.rating || 3));
       });
       return { ok: true, isCorrect: null, message: '简答题暂不自动判分，保持待评' };
     }
@@ -80,6 +90,8 @@ export class ReviewService {
         }
         await wrongRepo.save(w);
       }
+      // 需求2：拿不准标记与错题本同口径推进 SM-2 排期（已掌握由用户手动清除）
+      await advanceUncertainSchedule(manager, userId, q.id, rating);
       // TASK-004: 使用服务端判分结果，不信任客户端
       await recordOutcome(manager, userId, q.bankId, q, isCorrect, false);
     });
@@ -97,7 +109,7 @@ export class ReviewController {
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([WrongQuestion, ReviewLog, Question, QuestionStat, QuestionBank])],
+  imports: [TypeOrmModule.forFeature([WrongQuestion, ReviewLog, Question, QuestionStat, QuestionBank]), UncertainModule],
   controllers: [ReviewController],
   providers: [ReviewService],
 })

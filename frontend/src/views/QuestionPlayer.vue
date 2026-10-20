@@ -14,13 +14,21 @@
     <el-progress v-if="mode === 'exam'" :percentage="progress" :stroke-width="6" :show-text="false" class="mb" />
 
     <div v-if="mode === 'exam'" class="q-grid mb">
-      <div v-for="(qt, i) in questions" :key="qid(qt)" class="q-cell" :class="{ done: answers[qid(qt)] != null && answers[qid(qt)] !== '', cur: i === idx }" @click="idx = i">{{ i + 1 }}</div>
+      <div v-for="(qt, i) in questions" :key="qid(qt)" class="q-cell" :class="{ done: answers[qid(qt)] != null && answers[qid(qt)] !== '', cur: i === idx, uq: uncertain[qid(qt)] }" @click="idx = i">{{ i + 1 }}</div>
     </div>
 
     <div v-if="questions.length" :key="qid(current)">
-      <div class="text-muted mb">
-        {{ idx + 1 }} / {{ questions.length }} · {{ typeName(current.type) }}
-        <span v-if="current.score">（{{ current.score }} 分）</span>
+      <div class="text-muted mb flex between">
+        <div>
+          {{ idx + 1 }} / {{ questions.length }} · {{ typeName(current.type) }}
+          <span v-if="current.score">（{{ current.score }} 分）</span>
+        </div>
+        <el-tooltip content="拿不准的题会进入「待回看」清单，判分后答对也保留；可随时取消标记" placement="left">
+          <el-button size="small" :type="uncertain[qid(current)] ? 'warning' : 'default'"
+            :plain="!uncertain[qid(current)]" @click="toggleUncertain">
+            {{ uncertain[qid(current)] ? '✓ 已标拿不准' : '标记拿不准' }}
+          </el-button>
+        </el-tooltip>
       </div>
       <div class="q-content">{{ current.content }}</div>
 
@@ -76,10 +84,11 @@ const props = defineProps<{
   feedback?: boolean; // 练习模式交卷后是否带答案回显
   reciteMode?: boolean;
 }>();
-const emit = defineEmits<{ (e: 'submit', v: { answers: any; usedSeconds: number }): void; (e: 'exit'): void }>();
+const emit = defineEmits<{ (e: 'submit', v: { answers: any; usedSeconds: number; uncertain: number[] }): void; (e: 'exit'): void }>();
 
 const idx = ref(0);
 const answers = ref<any>({});
+const uncertain = ref<Record<number, boolean>>({});
 const usedSeconds = ref(0);
 let timer: any = null;
 
@@ -115,14 +124,20 @@ function toggle(k: string) {
   }
 }
 function setAnswer(v: string) { answers.value[qid(current.value)] = v; }
+function toggleUncertain() {
+  const key = qid(current.value);
+  uncertain.value[key] = !uncertain.value[key]; // 可随时取消；答对后由判分流程保留标记
+}
 function next() { if (idx.value < props.questions.length - 1) idx.value++; }
+
+const uncertainIds = () => Object.keys(uncertain.value).filter(k => uncertain.value[Number(k)]).map(Number);
 
 async function doSubmit() {
   await ElMessageBox.confirm(props.mode === 'exam' ? '确定要交卷吗？' : '确定提交本次练习吗？', '提示', { type: 'warning' });
-  emit('submit', { answers: answers.value, usedSeconds: usedSeconds.value });
+  emit('submit', { answers: answers.value, usedSeconds: usedSeconds.value, uncertain: uncertainIds() });
 }
 
-watch(left, (v) => { if (props.mode === 'exam' && (props.durationMinutes || 0) > 0 && v <= 0) emit('submit', { answers: answers.value, usedSeconds: usedSeconds.value }); });
+watch(left, (v) => { if (props.mode === 'exam' && (props.durationMinutes || 0) > 0 && v <= 0) emit('submit', { answers: answers.value, usedSeconds: usedSeconds.value, uncertain: uncertainIds() }); });
 
 onMounted(() => { timer = setInterval(() => usedSeconds.value++, 1000); });
 onBeforeUnmount(() => clearInterval(timer));
@@ -130,8 +145,10 @@ onBeforeUnmount(() => clearInterval(timer));
 
 <style scoped>
 .q-grid { display: flex; flex-wrap: wrap; gap: 8px; }
-.q-cell { width: 34px; height: 34px; border-radius: 6px; background: #f2f3f5; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 13px; border: 1px solid #e4e7ed; }
+.q-cell { width: 34px; height: 34px; border-radius: 6px; background: #f2f3f5; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 13px; border: 1px solid #e4e7ed; position: relative; }
 .q-cell.done { background: #ecf5ff; border-color: #409eff; color: #409eff; }
 .q-cell.cur { background: #409eff; color: #fff; }
+.q-cell.uq { border-color: #e6a23c; box-shadow: inset 0 0 0 1px #e6a23c; }
+.q-cell.uq::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #e6a23c; position: absolute; top: 2px; right: 2px; }
 .answer-box { background: #f0f9eb; border: 1px solid #b3e19d; border-radius: 8px; padding: 12px 14px; }
 </style>

@@ -36,8 +36,7 @@ const sample = [
 function loadLocalEnv(): void {
   try {
     const envPath = require('path').join(__dirname, '..', '.env');
-    for (const line of require('fs').readFileSync(envPath, 'utf8').split(/
-?\n/)) {
+    for (const line of require('fs').readFileSync(envPath, 'utf8').split(/\r?\n/)) {
       const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
       if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].trim();
     }

@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { entities, User, QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, QuestionStat } from './entities';
+import { AccessModule } from './access';
 import { PracticeService } from './practice';
 
 describe('PracticeService', () => {
@@ -15,6 +16,7 @@ describe('PracticeService', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
         TypeOrmModule.forFeature([PracticeSession, PracticeAnswer, Question, QuestionBank, WrongQuestion, QuestionStat]),
       ],
       providers: [PracticeService],
@@ -200,5 +202,48 @@ describe('PracticeService', () => {
       const session = await ds.getRepository(PracticeSession).findOneBy({ id: res.session.id });
       expect(JSON.parse(session!.settings).domain).toBe('域X');
     });
+  });
+});
+
+/** 需求3 练习记录：列表/详情的题库名映射（回归：AS 别名与 r.b_name 不一致导致题库列为空） */
+describe('练习记录 bankName 映射', () => {
+  let service: PracticeService;
+  let ds: DataSource;
+  let userId: number;
+  let bankId: number;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
+        TypeOrmModule.forFeature([PracticeSession, PracticeAnswer, Question, QuestionBank, WrongQuestion, QuestionStat]),
+      ],
+      providers: [PracticeService],
+    }).compile();
+    service = moduleRef.get(PracticeService);
+    ds = moduleRef.get(DataSource);
+    const user = await ds.getRepository(User).save({ username: 'tester2', password: 'x', role: 'admin' });
+    userId = user.id;
+    const bank = await ds.getRepository(QuestionBank).save({ name: 'bankName回归库', subject: 'test', visibility: 'shared', ownerId: userId, tags: '[]' });
+    bankId = bank.id;
+    await ds.getRepository(Question).save([
+      { bankId, type: 'single', content: 'Q1', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0 },
+    ]);
+  });
+
+  afterAll(async () => { await ds.destroy(); });
+
+  test('history() 返回题库名；sessionDetail() 会话对象附带 bankName', async () => {
+    const start = await service.start(userId, 'admin', { bankId, mode: 'random', count: 1 });
+    await service.submit(userId, { sessionId: start.session.id, answers: [] });
+
+    const rows = await service.history(userId);
+    const row = rows.find((r: any) => r.id === start.session.id);
+    expect(row).toBeDefined();
+    expect(row!.bankName).toBe('bankName回归库');
+
+    const detail = await service.sessionDetail(userId, start.session.id);
+    expect(detail.session.bankName).toBe('bankName回归库');
   });
 });

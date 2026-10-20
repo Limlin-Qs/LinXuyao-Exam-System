@@ -5,6 +5,7 @@ import { IsString, IsNumber, IsArray, IsOptional, IsInt, Min, Max, Length, Array
 import { Type } from 'class-transformer';
 import { CaseQuestion, CaseRecord, AiConfig } from './entities';
 import { JwtAuthGuard, CurrentUser, AIClient, toArr, toJson, isCaseExamPoolEligible, REAL_EXAM_SOURCE } from './common';
+import { recordUncertainMarks } from './uncertain';
 
 /* ---------- 遗漏类型（TASK-008 定义） ---------- */
 export const MissedType = {
@@ -58,6 +59,8 @@ export class UpdateCaseDto {
 export class SubmitCaseDto {
   @IsArray() @ArrayMaxSize(10)
   answers: { subQuestionIndex: number; userAnswer: string }[];
+  /** 需求2：作答中标记「拿不准」的子问题下标（判分后也保留，进待回看清单） */
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @IsInt({ each: true }) @Min(0, { each: true }) uncertainSubIndexes?: number[];
 }
 
 class ReviewItemDto {
@@ -272,7 +275,17 @@ export class CasesService {
     rec.usedSeconds = usedSeconds;
     rec.submittedAt = new Date();
     rec.status = 'submitted';
-    await this.records.save(rec);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.getRepository(CaseRecord).save(rec);
+      // 需求2：案例子问题「拿不准」标记随交卷落库（案例不自动判分，正确答案口径为参考得分点）
+      const subs = [...new Set(dto.uncertainSubIndexes || [])];
+      if (subs.length) {
+        const answerMap = new Map(dto.answers.map(a => [a.subQuestionIndex, a.userAnswer || '']));
+        await recordUncertainMarks(manager, userId, 'case', subs.map(subIndex => ({
+          caseId: rec.caseId, subIndex, userAnswer: answerMap.get(subIndex) ?? '', isCorrect: null,
+        })));
+      }
+    });
     // 提交后返回完整快照（含得分点）供复盘
     const snap = toJson(rec.snapshotJson, {});
     return {

@@ -22,6 +22,7 @@
           <div class="flex gap mt">
             <el-tag type="primary" effect="plain">{{ b.questionCount }} 题</el-tag>
             <el-tag type="warning" effect="plain" v-if="b.stats?.heatSum > 0">热度 {{ b.stats.heatSum }}</el-tag>
+            <el-tag type="success" effect="plain" v-if="b.exchangePoints > 0">兑换价 {{ b.exchangePoints }} 分</el-tag>
           </div>
           <div class="flex gap mt" style="justify-content:flex-end">
             <el-button size="small" type="primary" @click="$router.push(`/banks/${b.id}/questions`)">题目管理</el-button>
@@ -46,6 +47,12 @@
             <el-radio value="private">私有</el-radio><el-radio value="shared">共享</el-radio>
           </el-radio-group>
         </el-form-item>
+        <el-form-item label="兑换定价">
+          <el-input-number v-model="form.exchangePoints" :min="0" :max="100000" />
+          <div class="text-muted" style="font-size:12px;line-height:1.6">
+            积分兑换价：其他用户消耗对应积分可解锁本题库（0 = 不开放兑换）。
+          </div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dlg = false">取消</el-button>
@@ -63,13 +70,15 @@ import api from '../api';
 const list = ref<any[]>([]);
 const q = ref('');
 const dlg = ref(false);
-const form = reactive<any>({ id: 0, name: '', subject: '', description: '', tags: [], visibility: 'private' });
+const form = reactive<any>({ id: 0, name: '', subject: '', description: '', tags: [], visibility: 'private', exchangePoints: 0 });
 
 async function load() {
   list.value = await api.get('/banks', { params: { q: q.value || undefined } });
 }
 function openDialog(b?: any) {
-  Object.assign(form, b ? { id: b.id, name: b.name, subject: b.subject, description: b.description, tags: b.tags || [], visibility: b.visibility } : { id: 0, name: '', subject: '', description: '', tags: [], visibility: 'private' });
+  Object.assign(form, b
+    ? { id: b.id, name: b.name, subject: b.subject, description: b.description, tags: b.tags || [], visibility: b.visibility, exchangePoints: b.exchangePoints || 0 }
+    : { id: 0, name: '', subject: '', description: '', tags: [], visibility: 'private', exchangePoints: 0 });
   dlg.value = true;
 }
 async function save() {

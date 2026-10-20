@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { entities, User, QuestionBank, Question, Exam, ExamPaper, ExamRecord, WrongQuestion, QuestionStat } from './entities';
+import { AccessModule } from './access';
 import { ExamsService } from './exams';
 
 describe('ExamsService - TASK-005', () => {
@@ -14,6 +15,7 @@ describe('ExamsService - TASK-005', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
         TypeOrmModule.forFeature([Exam, ExamPaper, ExamRecord, Question, QuestionBank, WrongQuestion, QuestionStat]),
       ],
       providers: [ExamsService],

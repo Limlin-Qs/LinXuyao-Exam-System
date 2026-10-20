@@ -39,6 +39,8 @@ const menus = [
   { path: '/exams', title: '模拟考试', icon: 'Timer' },
   { path: '/wrong', title: '错题本', icon: 'Warning' },
   { path: '/review', title: '智能复习', icon: 'Refresh' },
+  { path: '/lookback', title: '回看记录', icon: 'View' },
+  { path: '/points', title: '我的积分', icon: 'Medal' },
   { path: '/ai', title: 'AI 助手', icon: 'MagicStick' },
   { path: '/kb', title: '知识库', icon: 'FolderOpened' },
 ];

@@ -5,7 +5,7 @@
 > 考试窗口：2026-10-24 ～ 2026-10-27，具体批次以准考证为准  
 > 当前确认：已报名、已缴费  
 > 当前系统版本：v0.1 MVP  
-> 本计划最后更新：2026-09-02
+> 本计划最后更新：2026-10-20
 
 ## 1. 唯一目标
 
@@ -684,6 +684,49 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
 #### ADR 判断
 
 沿用真题闸门（`isExamPoolEligible`）、ADR-0003 所有权/私有边界与 AGENTS.md 输入上限；未改变系统边界、数据所有权或基础设施，不新增 ADR。
+
+### TASK-021：调优批次1（扫描入库 / 拿不准标记 / 练习记录 / AI 补解析 / 积分激励）
+
+- 状态：`done`（代码 + 测试 + GUI 冒烟全部完成；剩余均为用户侧动作：真机扫描样本验收、有效 AI Key 实测补解析成功路径）
+- 优先级：P1（提示词指定批次：`docs/zcode-prompt-20261019-调优批次1.md`）
+- 目标版本：v0.3 维护版
+- 关联：TASK-018/019/020（真题入库链路）、`docs/zcode-design-20261019-调优批次1.md`（设计 + 实现记录）、ADR-0002（生产数据策略）、ADR-0003（所有权/私有）
+
+#### 范围
+
+5 项功能：① 扫描入库（PDF/图片 → 浏览器 OCR → **人工预览编辑后确认**才写库，入库 `source=real-exam & verifiedAt=null` 走快审真题流；红笔圈题号自动进错题本；灰度扫描提示「请用彩色扫描」+ 手动错题勾选兜底；解析按题号挂接、对不上进待人工确认；低置信度标出不丢弃）② 拿不准标记（练习/考试/案例三入口，可取消，**答对也保留**；待回看清单含我的作答/正确答案/解析；「已掌握」退出；未清除项并入 SM-2 排期与仪表盘提醒）③ 练习记录（回看页列表 + 逐题回看，userId 隔离，纯 UI 复用既有 practice 表）④ AI 补解析（「缺解析」筛选；贡献人单题/批量触发；结果带「AI 生成·待核实」`analysisAiGenerated=1`；**已有解析一律 400 不覆盖**；失败不落半成品）⑤ 积分激励（`POINT_RULES_V1`：核实 +1/题幂等发放；`users.points` + `point_logs` 明细页；兑换定价 `exchangePoints` 事务扣分解锁；`entitlement` 枚举占位；贡献人补解析免费）。
+
+明确不做（按提示词）：具体权益内容、兑换商城/排行榜/社交、多用户共享题库协作、手写识别、拍照矫正、改 TXT/JSON 导入导出格式、PG/Docker/向量检索。
+
+#### 交付（2026-10-20）
+
+- 新表 5 张：`point_logs`、`bank_unlocks`、`uncertain_marks`、`scan_jobs`、`scan_job_items`；新列 4 个：`users.points`、`questions.createdBy`、`questions.analysisAiGenerated`、`question_banks.exchangePoints`（纯增量，dev 随 `synchronize` 自动建表；生产迁移策略见 ADR-0002）。
+- 后端新模块：`access.ts`（共享题库读权含兑换解锁）、`points.ts`、`uncertain.ts`、`scan.ts`；`ai.ts` 补 `POST /ai/fill-analysis`；`banks.ts`/`practice.ts`/`exams.ts`/`cases.ts`/`review.ts`/`stats.ts`/`auth.ts` 增量接入。
+- 前端新页面：`ScanImport.vue`（双通道：pdfjs-dist + tesseract.js(chi_sim) 浏览器本地 OCR / 粘贴识别文本）、`LookBack.vue`（练习记录 + 待回看）、`Points.vue`；`utils/ocr.ts`；Questions/QuestionPlayer/Practice/Exams/CaseWorkspace/Banks/Dashboard/Layout/路由接入。
+- 新依赖（前端）：`pdfjs-dist` ^4.7.76 与 `tesseract.js` ^5.1.1，均 Apache-2.0；用途：PDF 逐页渲染与 OCR 识别；替代方案：服务端 OCR（需 canvas 原生绑定，部署复杂）、云 OCR API（扫描件外发违反私域约束），故用浏览器端本地识别，扫描件不出本机。
+
+#### 验证（2026-10-20）
+
+- 后端 `npm run build` 通过；Jest **17 套件 / 147 用例全过**（96 项既有回归 + 51 项新增：points/uncertain/scan/ai-fill-analysis + 查询 DTO 数字转换、bankName 映射、AI 错误脱敏、批量失败不落半成品）。
+- 前端 `npm run build` 通过。
+- GUI 冒烟（admin/demo 实测）：仪表盘待回看卡/积分入口、积分页（规则/兑换/明细）、回看页双 tab（逐题详情、SM-2 到期、已掌握退出）、答题页拿不准标记（可切换、答对保留）、题目管理缺解析筛选/补解析对话框/扫描入库入口、兑换定价 0–100000 夹紧。
+- 错误路径实测：AI 上游 401 → 干净 502「AI 服务调用失败（HTTP 401），请检查服务端 AI 配置」（curl + GUI toast），日志仅记状态码无上游正文，缺解析计数不变（失败不写库）。
+
+#### 同轮顺手修复（同根因低风险，按分流规则本轮处理）
+
+1. `seed.ts` 正则字面量内嵌原始 CR 字节导致编译失败（`npm run seed` 从未成功跑过）→ 修复，密码轮换恢复正常。
+2. 查询 DTO 数字字段缺 `@Type(() => Number)`，query string 报 400 → 补齐（points/uncertain/scan jobs）+ 转换与边界回归用例。
+3. `getRawMany()` 别名映射错位（`bankName` 读成 `r.b_name` 静默空列）→ 修复 practice 历史/详情、exams 列表、stats 仪表盘 3 处 + 回归用例。
+4. AI 调用失败把上游正文拼进错误消息（Nest 500 + 敏感正文进普通日志）→ `AIClient` 统一 502 脱敏（仅带状态码），网络/JSON 解析失败同样脱敏，`chatJSON` 不回显模型原文 + 5 项回归用例。
+
+#### 剩余工作 / 下一步入口
+
+- 用户：换有效 AI Key 后实测补解析成功路径；用真机扫描件验收 OCR 识别质量与红笔圈题检测（预览人工校对为兜底）。
+- 可选：大 PDF（>20 页）性能压测；积分规则扩展（回扣/过期/审计）属 entitlement 后续，考前不做。
+
+#### ADR 判断
+
+沿用 ADR-0002（SQLite dev/生产迁移策略）与 ADR-0003（私有数据/发布闸门）；扫描入库产物受既有真题闸门约束（`source=real-exam & verifiedAt=null` 不进正式卷/押题），未改变系统边界与数据所有权，不新增 ADR。
 
 ## 9. 考试前明确不做
 

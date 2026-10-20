@@ -185,7 +185,14 @@
       <div v-for="sq in cur.subQuestions" :key="sq.index" class="sub-q mb">
         <div class="flex between mb">
           <b>问题 {{ sq.index }}（{{ sq.maxScore }} 分）</b>
-          <el-tag size="small" type="info">{{ sq.maxScore }}分</el-tag>
+          <div class="flex gap">
+            <el-tooltip content="拿不准的子问题会进入「待回看」清单，可随时取消标记" placement="left">
+              <el-button size="small" :type="uncertainSubs[sq.index] ? 'warning' : 'default'" :plain="!uncertainSubs[sq.index]" @click="uncertainSubs[sq.index] = !uncertainSubs[sq.index]">
+                {{ uncertainSubs[sq.index] ? '✓ 已标拿不准' : '标记拿不准' }}
+              </el-button>
+            </el-tooltip>
+            <el-tag size="small" type="info">{{ sq.maxScore }}分</el-tag>
+          </div>
         </div>
         <div class="q-content mb">{{ sq.question }}</div>
         <el-input v-model="answers[sq.index]" type="textarea" :rows="8" placeholder="输入你的分析……" />
@@ -367,6 +374,8 @@ interface CaseMistakeSummary {
 const stage = ref<'list' | 'history' | 'mistakes' | 'detail' | 'work' | 'review' | 'compare'>('list');
 const loading = ref(false);
 const submitting = ref(false);
+/** 需求2：子问题「拿不准」标记（交卷时随 uncertainSubIndexes 提交） */
+const uncertainSubs = ref<Record<number, boolean>>({});
 const reviewSaving = ref(false);
 const aiLoading = ref(false);
 const reviewStatus = ref<CaseStatus>('submitted');
@@ -447,6 +456,7 @@ async function startCaseById(id: number) {
   recordId = r.recordId;
   cur.value = r;
   answers.value = {};
+  uncertainSubs.value = {};
   for (const sq of r.subQuestions) answers.value[sq.index] = '';
   // 复用未提交记录时，按服务端 startedAt 续算已用时间，避免重进后计时器重置为满额
   const elapsed = r.startedAt ? Math.round((Date.now() - new Date(r.startedAt).getTime()) / 1000) : 0;
@@ -471,6 +481,7 @@ async function doSubmit(auto: boolean) {
       answers: cur.value.subQuestions.map((sq: any) => ({
         subQuestionIndex: sq.index, userAnswer: answers.value[sq.index] || '',
       })),
+      uncertainSubIndexes: Object.keys(uncertainSubs.value).filter(k => uncertainSubs.value[Number(k)]).map(Number),
     });
     subQuestionsFull.value = r.subQuestions;
     answersResult.value = r.answers;

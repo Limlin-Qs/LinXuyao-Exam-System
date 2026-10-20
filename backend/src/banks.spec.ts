@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { entities, User, QuestionBank, Question, Exam, ExamPaper, ExamRecord, WrongQuestion, QuestionStat } from './entities';
+import { AccessModule } from './access';
 import { BanksService } from './banks';
 import { ExamsService } from './exams';
 
@@ -26,6 +27,7 @@ describe('AI 题人工确认与组卷池 - TASK-006', () => {
     const moduleRef = await Test.createTestingModule({
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        AccessModule,
         TypeOrmModule.forFeature([QuestionBank, Question, QuestionStat, Exam, ExamPaper, ExamRecord, WrongQuestion]),
       ],
       providers: [BanksService, ExamsService],

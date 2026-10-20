@@ -1,10 +1,12 @@
 import { Module, Controller, Get, Post, Patch, Delete, Body, Param, Query, Injectable, UseGuards, BadRequestException, NotFoundException, ForbiddenException, ParseIntPipe } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
-import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
+import { Repository, In, DataSource } from 'typeorm';
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { QuestionBank, Question, QuestionStat, QuestionType } from './entities';
-import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, toArr, toJson, REAL_EXAM_SOURCE } from './common';
+import { JwtAuthGuard, CurrentUser, toArr, toJson, REAL_EXAM_SOURCE } from './common';
+import { BankAccessService } from './access';
+import { awardQuestionVerifyPoints } from './points';
 
 /* ---------------- 导入/导出边界 ---------------- */
 // AGENTS.md：对分页、数量、枚举、文本长度设置上限
@@ -112,28 +114,28 @@ export class BanksService {
     @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
     @InjectRepository(Question) private questions: Repository<Question>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
+    private access: BankAccessService,
+    @InjectDataSource() private dataSource: DataSource,
   ) {}
 
-  /** 校验题库对当前用户可见（共享或自有或管理员）——读操作 */
+  /** 校验题库对当前用户可见（共享/自有/管理员/已积分兑换解锁）——读操作 */
   private async assertBankVisible(id: number, userId: number, role: string): Promise<QuestionBank> {
-    const bank = await this.banks.findOneBy({ id });
-    if (!bank) throw new NotFoundException('题库不存在');
-    if (role === 'admin' || bank.visibility === 'shared' || bank.ownerId === userId) return bank;
-    throw new NotFoundException('题库不存在');
+    return this.access.assertRead(await this.banks.findOneBy({ id }), userId, role);
   }
 
   /** 校验题库所有权（自有或管理员）——写操作 */
   private async assertBankOwner(id: number, userId: number, role: string): Promise<QuestionBank> {
-    const bank = await this.banks.findOneBy({ id });
-    if (!bank) throw new NotFoundException('题库不存在');
-    if (role === 'admin' || bank.ownerId === userId) return bank;
-    throw new ForbiddenException('无权操作此题库');
+    return this.access.assertOwner(await this.banks.findOneBy({ id }), userId, role);
   }
 
   async list(userId: number, role: string, q?: string) {
-    const qb = this.banks.createQueryBuilder('b')
-      .where('(b.visibility = :shared OR b.ownerId = :uid)', { shared: 'shared', uid: role === 'admin' ? -1 : userId });
+    const qb = this.banks.createQueryBuilder('b');
     if (role === 'admin') qb.where('1=1');
+    else {
+      // 可见 = 共享 + 自有 + 已积分兑换解锁（调优批次1/需求5）
+      const unlockedIds = await this.access.unlockedBankIds(userId);
+      qb.where('(b.visibility = :shared OR b.ownerId = :uid OR b.id IN (:...uids))', { shared: 'shared', uid: userId, uids: unlockedIds.length ? unlockedIds : [-1] });
+    }
     if (q) qb.andWhere('b.name LIKE :q OR b.subject LIKE :q', { q: `%${q}%` });
     const list = await qb.orderBy('b.updatedAt', 'DESC').getMany();
     return Promise.all(list.map(async (b) => ({
@@ -151,7 +153,11 @@ export class BanksService {
   }
 
   async create(userId: number, body: any) {
-    const bank = await this.banks.save(this.banks.create({ name: body.name, subject: body.subject || '', description: body.description || '', visibility: body.visibility || 'private', ownerId: userId, tags: JSON.stringify(body.tags || []) }));
+    const bank = await this.banks.save(this.banks.create({
+      name: body.name, subject: body.subject || '', description: body.description || '',
+      visibility: body.visibility || 'private', ownerId: userId, tags: JSON.stringify(body.tags || []),
+      exchangePoints: Math.max(0, Math.min(100000, Number(body.exchangePoints || 0))),
+    }));
     return bank;
   }
   async update(id: number, userId: number, role: string, body: any) {
@@ -161,6 +167,7 @@ export class BanksService {
     if (body.description != null) bank.description = body.description;
     if (body.visibility != null) bank.visibility = body.visibility;
     if (body.tags != null) bank.tags = JSON.stringify(body.tags);
+    if (body.exchangePoints != null) bank.exchangePoints = Math.max(0, Math.min(100000, Number(body.exchangePoints) || 0));
     return this.banks.save(bank);
   }
   async remove(id: number, userId: number, role: string) {
@@ -171,7 +178,7 @@ export class BanksService {
   }
 
   /* ---- 题目 ---- */
-  async listQuestions(bankId: number, userId: number, role: string, q: { type?: string; tag?: string; aiGenerated?: string; verified?: string; source?: string; page?: number; pageSize?: number }) {
+  async listQuestions(bankId: number, userId: number, role: string, q: { type?: string; tag?: string; aiGenerated?: string; verified?: string; source?: string; missingAnalysis?: string; page?: number; pageSize?: number }) {
     await this.assertBankVisible(bankId, userId, role);
     const page = Number(q.page || 1), pageSize = Math.min(Number(q.pageSize || 20), 100);
     const qb = this.questions.createQueryBuilder('q').where('q.bankId = :id', { id: bankId });
@@ -180,6 +187,9 @@ export class BanksService {
     if (q.source) qb.andWhere('q.source = :src', { src: q.source });
     if (q.aiGenerated === '0' || q.aiGenerated === '1') qb.andWhere('q.aiGenerated = :aig', { aig: Number(q.aiGenerated) });
     if (q.verified === '0' || q.verified === '1') qb.andWhere(q.verified === '1' ? 'q.verifiedAt IS NOT NULL' : 'q.verifiedAt IS NULL');
+    // 调优批次1/需求4：缺解析筛选（空或纯空白均视为缺）
+    if (q.missingAnalysis === '1') qb.andWhere("(q.analysis IS NULL OR TRIM(q.analysis) = '')");
+    else if (q.missingAnalysis === '0') qb.andWhere("(q.analysis IS NOT NULL AND TRIM(q.analysis) != '')");
     const [rows, total] = await qb.orderBy('q.id', 'DESC').skip((page - 1) * pageSize).take(pageSize).getManyAndCount();
     return { total, page, pageSize, items: rows.map(r => ({ ...r, options: toArr(r.optionsJson), tags: toArr(r.tags) })) };
   }
@@ -193,6 +203,7 @@ export class BanksService {
       optionsJson: body.options ? JSON.stringify(body.options) : null,
       answer: String(body.answer ?? ''), analysis: body.analysis || '', difficulty: Number(body.difficulty || 3),
       tags: JSON.stringify(body.tags || []), source: body.source || 'manual', aiGenerated: body.aiGenerated ? 1 : 0,
+      createdBy: userId,
     }));
     bank.questionCount = await this.questions.countBy({ bankId });
     await this.banks.save(bank);
@@ -202,31 +213,51 @@ export class BanksService {
   async updateQuestion(id: number, userId: number, role: string, body: any) {
     const q = await this.questions.findOneBy({ id });
     if (!q) throw new NotFoundException('题目不存在');
-    await this.assertBankOwner(q.bankId, userId, role);
+    const bank = await this.assertBankOwner(q.bankId, userId, role);
+    const wasUnverified = !q.verifiedAt;
     if (body.type != null) q.type = body.type;
     if (body.content != null) q.content = body.content;
     if (body.options != null) q.optionsJson = JSON.stringify(body.options);
     if (body.answer != null) q.answer = String(body.answer);
-    if (body.analysis != null) q.analysis = body.analysis;
+    if (body.analysis != null) {
+      // 人工改写解析：清除 AI 生成标识（AI 输出不覆盖人工原稿，人工可修改）
+      q.analysis = body.analysis;
+      q.analysisAiGenerated = 0;
+    }
     if (body.difficulty != null) q.difficulty = Number(body.difficulty);
     if (body.tags != null) q.tags = JSON.stringify(body.tags);
     // TASK-006：AI 生成题的人工确认/取消确认（aiGenerated 标识保留，仅追加确认时间戳）
     // 真题同构：网上真题均为回忆版且官方不公布答案，必须经人工核对后才写入 verifiedAt（否则不得进正式卷）
     if (body.verified === true && (q.aiGenerated === 1 || q.source === REAL_EXAM_SOURCE)) q.verifiedAt = new Date();
     else if (body.verified === false) q.verifiedAt = null;
-    return this.questions.save(q);
+    // 需求5：核实通过（verifiedAt 由空落值）同事务给上传者发积分（幂等）
+    return this.dataSource.transaction(async (manager) => {
+      const saved = await manager.getRepository(Question).save(q);
+      if (wasUnverified && saved.verifiedAt) await awardQuestionVerifyPoints(manager, saved, bank);
+      return saved;
+    });
   }
 
   /** 批量确认：仅作用于本题库内的 AI 生成题（aiGenerated=1）与真题（source=real-exam） */
   async verifyQuestions(bankId: number, userId: number, role: string, body: { ids: number[] }) {
-    await this.assertBankOwner(bankId, userId, role);
+    const bank = await this.assertBankOwner(bankId, userId, role);
     const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0))];
     if (!ids.length) throw new BadRequestException('未指定题目');
     if (ids.length > 200) throw new BadRequestException('单次最多确认 200 道题');
-    const now = new Date();
-    const aiRes = await this.questions.update({ bankId, aiGenerated: 1, id: In(ids) }, { verifiedAt: now });
-    const realRes = await this.questions.update({ bankId, source: REAL_EXAM_SOURCE, id: In(ids) }, { verifiedAt: now });
-    return { ok: true, verified: (aiRes.affected || 0) + (realRes.affected || 0) };
+    return this.dataSource.transaction(async (manager) => {
+      const qRepo = manager.getRepository(Question);
+      const rows = (await qRepo.findBy({ bankId, id: In(ids) })).filter(q => q.aiGenerated === 1 || q.source === REAL_EXAM_SOURCE);
+      const now = new Date();
+      let verified = 0;
+      for (const q of rows) {
+        if (q.verifiedAt) { verified++; continue; } // 幂等：已核实不重复落时间戳、不重复发积分，但计入本次确认数
+        q.verifiedAt = now;
+        await qRepo.save(q);
+        await awardQuestionVerifyPoints(manager, q, bank);
+        verified++;
+      }
+      return { ok: true, verified };
+    });
   }
   async removeQuestion(id: number, userId: number, role: string) {
     const q = await this.questions.findOneBy({ id });
@@ -244,7 +275,7 @@ export class BanksService {
     if (!items.length) throw new BadRequestException('未解析到有效题目');
     if (items.length > IMPORT_MAX_QUESTIONS) throw new BadRequestException(`单次最多导入 ${IMPORT_MAX_QUESTIONS} 道题，当前 ${items.length} 道，请分批导入`);
     for (const it of items) {
-      await this.questions.save(this.questions.create({ bankId, type: it.type, content: it.content, optionsJson: it.options ? JSON.stringify(it.options) : null, answer: String(it.answer ?? ''), analysis: it.analysis || '', difficulty: Number(it.difficulty || 3), tags: JSON.stringify(it.tags || []), source: it.source || 'import' }));
+      await this.questions.save(this.questions.create({ bankId, type: it.type, content: it.content, optionsJson: it.options ? JSON.stringify(it.options) : null, answer: String(it.answer ?? ''), analysis: it.analysis || '', difficulty: Number(it.difficulty || 3), tags: JSON.stringify(it.tags || []), source: it.source || 'import', createdBy: userId }));
     }
     bank.questionCount = await this.questions.countBy({ bankId });
     await this.banks.save(bank);

@@ -3,6 +3,8 @@ import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeo
 import { Repository, In, DataSource, IsNull } from 'typeorm';
 import { Exam, ExamPaper, ExamRecord, Question, QuestionBank, WrongQuestion, QuestionStat } from './entities';
 import { JwtAuthGuard, CurrentUser, Roles, RolesGuard, grade, recordOutcome, toJson, toArr, isExamPoolEligible } from './common';
+import { BankAccessService } from './access';
+import { recordUncertainMarks } from './uncertain';
 
 @Injectable()
 export class ExamsService {
@@ -14,6 +16,7 @@ export class ExamsService {
     @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
     @InjectRepository(WrongQuestion) private wrong: Repository<WrongQuestion>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
+    private access: BankAccessService,
     @InjectDataSource() private dataSource: DataSource,
   ) {}
 
@@ -28,7 +31,7 @@ export class ExamsService {
     records.forEach(r => recMap.set(r.examId, r));
     return Promise.all(rows.map(async (r: any) => {
       const cnt = await this.papers.countBy({ examId: r.e_id });
-      return { id: r.e_id, name: r.e_name, bankId: r.e_bankId, bankName: r.b_name, totalScore: r.e_totalScore, passScore: r.e_passScore, durationMinutes: r.e_durationMinutes, status: r.e_status, predicted: r.e_predicted, createdAt: r.e_createdAt, questionCount: cnt, record: recMap.get(r.e_id) ? { score: recMap.get(r.e_id)!.score, submittedAt: recMap.get(r.e_id)!.submittedAt } : null };
+      return { id: r.e_id, name: r.e_name, bankId: r.e_bankId, bankName: r.bankName, totalScore: r.e_totalScore, passScore: r.e_passScore, durationMinutes: r.e_durationMinutes, status: r.e_status, predicted: r.e_predicted, createdAt: r.e_createdAt, questionCount: cnt, record: recMap.get(r.e_id) ? { score: recMap.get(r.e_id)!.score, submittedAt: recMap.get(r.e_id)!.submittedAt } : null };
     }));
   }
 
@@ -43,7 +46,7 @@ export class ExamsService {
   async create(creatorId: number, role: string, body: any) {
     const bank = await this.banks.findOneBy({ id: body.bankId });
     if (!bank) throw new BadRequestException('题库不存在');
-    if (role !== 'admin' && bank.visibility !== 'shared' && bank.ownerId !== creatorId) throw new ForbiddenException('无权使用此题库');
+    if (!(await this.access.canRead(bank, creatorId, role))) throw new ForbiddenException('无权使用此题库');
     const config = body.config || { single: { count: 10, score: 5 }, multiple: { count: 5, score: 4 }, judge: { count: 10, score: 3 } };
     const totalScore = Object.values(config).reduce((s: number, sec: any) => s + (Number(sec.count) || 0) * (Number(sec.score) || 0), 0);
     if (!totalScore) throw new BadRequestException('试卷分值配置无效');
@@ -105,7 +108,7 @@ export class ExamsService {
     return { recordId: rec.id, examName: e.name, durationMinutes: e.durationMinutes, passScore: e.passScore, totalScore: e.totalScore, questions: clientQs };
   }
 
-  async submit(userId: number, body: { recordId: number; answers: { questionId: number; userAnswer: string }[]; usedSeconds: number }) {
+  async submit(userId: number, body: { recordId: number; answers: { questionId: number; userAnswer: string }[]; usedSeconds: number; uncertain?: number[] }) {
     // TASK-005: 记录读取和已交卷检查移入事务，防止并发重复提交
     const tx = await this.dataSource.transaction(async (manager) => {
       const recRepo = manager.getRepository(ExamRecord);
@@ -136,6 +139,19 @@ export class ExamsService {
       rec.score = score; rec.correctCount = correct; rec.usedSeconds = usedSeconds; rec.submittedAt = new Date();
       rec.answersJson = JSON.stringify(Object.fromEntries(body.answers.map(a => [a.questionId, a.userAnswer])));
       await recRepo.save(rec);
+
+      // 需求2：考试作答中的「拿不准」标记随交卷落库（判分后答对也保留）
+      const snapIds = new Set(snapshot.map(s => s.questionId));
+      const uncertainIds = [...new Set((body.uncertain || []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
+      for (const qid of uncertainIds) {
+        if (!snapIds.has(qid)) throw new BadRequestException(`题目 ${qid} 不属于本考试记录`);
+      }
+      if (uncertainIds.length) {
+        await recordUncertainMarks(manager, userId, 'exam', uncertainIds.map(qid => {
+          const r = result.find(x => x.questionId === qid);
+          return { questionId: qid, userAnswer: r?.userAnswer ?? '', isCorrect: r?.isCorrect == null ? null : (r.isCorrect ? 1 : 0) };
+        }));
+      }
       return { rec, score, correct, result };
     });
     const exam = await this.exams.findOneBy({ id: tx.rec.examId });

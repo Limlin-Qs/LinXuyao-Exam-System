@@ -2,9 +2,13 @@
   <div class="page">
     <div class="between mb">
       <b>📚 知识库</b>
-      <el-upload :show-file-list="false" :http-request="upload" accept=".txt,.md,.csv,.json,.pdf,.docx">
-        <el-button type="primary" :loading="uploading"><el-icon><Upload /></el-icon> 上传资料（txt/md/csv/json/pdf/docx）</el-button>
-      </el-upload>
+      <div class="flex gap" style="align-items:center">
+        <!-- O-002 上传限制常驻提示 -->
+        <span class="text-muted" style="font-size:12px">支持 txt / md / csv / json / pdf / docx，单文件 ≤20MB；PDF 须为文本型（扫描/图片型 PDF 请走「扫描入库」）。</span>
+        <el-upload :show-file-list="false" :http-request="upload" accept=".txt,.md,.csv,.json,.pdf,.docx">
+          <el-button type="primary" :loading="uploading"><el-icon><Upload /></el-icon> 上传资料（txt/md/csv/json/pdf/docx）</el-button>
+        </el-upload>
+      </div>
     </div>
 
     <el-alert type="info" :closable="false" class="mb"

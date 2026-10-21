@@ -32,6 +32,9 @@
             </div>
           </div>
         </el-upload>
+        <div class="text-muted" style="font-size:12px;margin-top:8px">
+          支持 PDF / 图片（扫描件）；建议单文件 ≤50MB，超大卷请拆分后分次上传；灰度/黑白扫描件识别质量差，建议彩色扫描。
+        </div>
         <el-alert v-if="file" type="info" :closable="false" style="margin-top:10px"
           :title="`待识别：${file.name}（${(file.size / 1024 / 1024).toFixed(1)} MB）`" />
         <div class="mt">

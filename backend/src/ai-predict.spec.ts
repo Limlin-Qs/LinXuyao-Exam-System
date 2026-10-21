@@ -35,10 +35,10 @@ describe('押题题池口径 v2 - ai.predict', () => {
     const bank = await ds.getRepository(QuestionBank).save({ name: 'pred-bank', subject: '系统架构设计师', visibility: 'private', ownerId: adminId, tags: '[]' });
     bankId = bank.id;
 
-    // 固定样例：5 道手工题(m*) + 1 道已确认 AI 题(v1) + 1 道未确认 AI 题(p1，热度最高)
+    // 固定样例：5 道手工题(m*，#11 后视为已回填过审) + 1 道已确认 AI 题(v1) + 1 道未确认 AI 题(p1，热度最高)
     const qRepo = ds.getRepository(Question);
     const mk = (content: string, tags: string[], over: Partial<Question> = {}) =>
-      qRepo.save({ bankId, type: 'single', content, optionsJson: optJson, answer: 'A', difficulty: 3, tags: JSON.stringify(tags), source: 'manual', aiGenerated: 0, ...over } as any);
+      qRepo.save({ bankId, type: 'single', content, optionsJson: optJson, answer: 'A', difficulty: 3, tags: JSON.stringify(tags), source: 'manual', aiGenerated: 0, verifiedAt: new Date(), ...over } as any);
     const m1 = await mk('m1', ['架构设计']);
     const m2 = await mk('m2', ['架构设计']);
     const m3 = await mk('m3', ['数据库系统']);

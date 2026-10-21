@@ -17,6 +17,11 @@ export class FillAnalysisDto {
   @IsArray() @ArrayMaxSize(20) @IsInt({ each: true }) questionIds!: number[];
 }
 
+/** #11 审核门：AI 预审（管理员手动批量触发，单次 ≤20 题） */
+export class PreReviewDto {
+  @IsArray() @ArrayMaxSize(20) @IsInt({ each: true }) questionIds!: number[];
+}
+
 /** AI 生成解析的文本标注（与 aiGenerated「AI 生成·待核实」同款惯例；人工改写后由 updateQuestion 清除标识） */
 export const AI_ANALYSIS_MARKER = '【AI 生成·待核实】';
 
@@ -150,6 +155,55 @@ export class AiService {
     return { ok: true, generated: generated.length, items: generated };
   }
 
+  /**
+   * #11 审核门：AI 预审 —— 对未过审题目做两级风险标记，供管理员审核时参考。
+   * - 两级标记：confirmed_error（明确错误）/ suspected_error（疑似问题）；无问题清空标记
+   * - 仅写 aiReviewFlag/aiReviewReason/aiReviewAt，不改 verifiedAt/rejectedAt，不作最终结论
+   * - 无 AI 配置或调用失败时逐题跳过（不中断批量）；由扫描入库自动触发时失败完全静默
+   */
+  async preReviewQuestions(questionIds: number[]): Promise<{ reviewed: number; flagged: number; skipped: number; error?: string }> {
+    const ids = [...new Set((questionIds || []).map(Number).filter(n => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return { reviewed: 0, flagged: 0, skipped: 0 };
+    const qs = (await this.questions.findBy({ id: In(ids) })).filter(q => !q.verifiedAt); // 只预审未过审题
+    if (!qs.length) return { reviewed: 0, flagged: 0, skipped: ids.length };
+    let ai: AIClient;
+    try {
+      ai = this.client();
+    } catch (e: any) {
+      return { reviewed: 0, flagged: 0, skipped: qs.length, error: e?.message || 'AI 未配置' };
+    }
+    let reviewed = 0, flagged = 0, skipped = 0, lastError: string | undefined;
+    for (const q of qs) {
+      const prompt = [
+        `你是资深命题审核专家。请审查下面这道题是否存在质量问题（答案错误/选项矛盾/题干歧义/答案与解析不一致等）。`,
+        `必须返回严格 JSON：{"flag":"confirmed_error|suspected_error|ok","reason":"问题说明（中文，100字内；flag 为 ok 时可为空）"}`,
+        `flag 标准：confirmed_error=有明确错误（如单选答案不在选项中、解析推导出不同答案）；suspected_error=疑似问题需人工重点核对；ok=未发现问题。`,
+        `【题型】${this.typeName(q.type)}`,
+        `【题目】${q.content}`,
+        q.optionsJson ? `【选项】${toArr(q.optionsJson).map(o => `${o.key}. ${o.text}`).join('\n')}` : '',
+        `【参考答案】${q.answer}`,
+        q.analysis ? `【解析】${q.analysis}` : '',
+      ].filter(Boolean).join('\n');
+      try {
+        const data = await this.callAiJson(ai, [{ role: 'system', content: '你是严谨的命题审核专家，只输出 JSON。' }, { role: 'user', content: prompt }], { temperature: 0 });
+        const flag = String(data?.flag || '').trim();
+        if (flag === 'confirmed_error' || flag === 'suspected_error') {
+          q.aiReviewFlag = flag;
+          q.aiReviewReason = String(data?.reason || '').slice(0, 500) || '（AI 未给出说明）';
+          flagged++;
+        } else {
+          q.aiReviewFlag = null; q.aiReviewReason = null; // ok / 无法识别 → 清空标记
+        }
+        q.aiReviewAt = new Date();
+        await this.questions.save(q);
+        reviewed++;
+      } catch {
+        skipped++; lastError = this.lastAiError?.message; // 单题失败跳过，不中断批量
+      }
+    }
+    return { reviewed, flagged, skipped, error: reviewed === 0 && skipped > 0 ? (lastError || 'AI 调用失败') : undefined };
+  }
+
   async generate(userId: number, role: string, body: { bankId: number; topic: string; count?: number; types?: string[] }) {
     const bank = await this.banks.findOneBy({ id: body.bankId });
     if (!bank) throw new NotFoundException('题库不存在');
@@ -238,6 +292,8 @@ export class AiController {
   @Post('test') test() { return this.svc.testConnectivity(); }
   @Post('explain') explain(@CurrentUser() u: any, @Body() b: any) { return this.svc.explain(u.id, u.role, b); }
   @Post('fill-analysis') fillAnalysis(@CurrentUser() u: any, @Body() b: FillAnalysisDto) { return this.svc.fillAnalysis(u.id, u.role, b); }
+  @Roles('admin')
+  @Post('review-questions') preReview(@CurrentUser() u: any, @Body() b: PreReviewDto) { return this.svc.preReviewQuestions(b.questionIds); }
   @Post('generate') generate(@CurrentUser() u: any, @Body() b: any) { return this.svc.generate(u.id, u.role, b); }
   @Post('predict') predict(@CurrentUser() u: any, @Body() b: PredictDto) { return this.svc.predict(u.id, u.role, b); }
 }
@@ -246,5 +302,6 @@ export class AiController {
   imports: [TypeOrmModule.forFeature([Question, QuestionStat, QuestionBank, Exam, ExamPaper])],
   controllers: [AiController],
   providers: [AiService],
+  exports: [AiService], // #11：scan.ts 扫描入库后自动 AI 预审
 })
 export class AiModule {}

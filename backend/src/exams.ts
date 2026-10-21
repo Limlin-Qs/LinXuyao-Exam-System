@@ -50,8 +50,8 @@ export class ExamsService {
     const config = body.config || { single: { count: 10, score: 5 }, multiple: { count: 5, score: 4 }, judge: { count: 10, score: 3 } };
     const totalScore = Object.values(config).reduce((s: number, sec: any) => s + (Number(sec.count) || 0) * (Number(sec.score) || 0), 0);
     if (!totalScore) throw new BadRequestException('试卷分值配置无效');
-    // 组卷：按题型随机抽题。可组卷题口径统一在 common.isExamPoolEligible：
-    // 非 AI 题 / 已人工确认的 AI 题 / 已人工确认的真题；未确认的 AI 题与未核实的真题一律排除
+    // 组卷：按题型随机抽题。可组卷题口径统一在 common.isExamPoolEligible（#11 审核门）：
+    // 所有来源题目须人工过审（verifiedAt 非空）才进组卷题池；待审/打回题一律排除
     const eligible = (await this.questions.findBy({ bankId: body.bankId })).filter(isExamPoolEligible);
     const picked: { question: Question; score: number }[] = [];
     for (const [type, sec] of Object.entries(config)) {
@@ -59,7 +59,7 @@ export class ExamsService {
       const count = Number(sc.count || 0), score = Number(sc.score || 0);
       if (count <= 0) continue;
       const pool = eligible.filter(q => q.type === type);
-      if (pool.length < count) throw new BadRequestException(`题型 ${type} 可组卷题目数量不足（需要 ${count}，仅有 ${pool.length}）。AI 生成题需人工确认，真题需核对答案后再进正式卷。`);
+      if (pool.length < count) throw new BadRequestException(`题型 ${type} 可组卷题目数量不足（需要 ${count}，仅有 ${pool.length}）。题目须经审核通过后才可进入组卷题池（待审/打回题不含在内）。`);
       pool.sort(() => Math.random() - 0.5);
       for (const q of pool.slice(0, count)) picked.push({ question: q, score });
     }

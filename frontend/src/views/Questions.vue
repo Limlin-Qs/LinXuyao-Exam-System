@@ -56,7 +56,7 @@
 
     <div class="card">
       <el-table :data="items" empty-text="暂无题目" @selection-change="(s: any[]) => (selection = s)">
-        <el-table-column type="selection" width="42" :selectable="(row: any) => (!!row.aiGenerated || row.source === 'real-exam') && !row.verifiedAt" />
+        <el-table-column type="selection" width="42" :selectable="(row: any) => !row.verifiedAt" />
         <el-table-column label="题型" width="70">
           <template #default="{ row }"><el-tag size="small" :type="typeTag(row.type)">{{ typeName(row.type) }}</el-tag></template>
         </el-table-column>
@@ -69,20 +69,23 @@
         <el-table-column label="难度" width="110">
           <template #default="{ row }"><el-rate :model-value="row.difficulty" disabled size="small" /></template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column label="状态" width="120">
           <template #default="{ row }">
-            <el-tag v-if="row.source === 'real-exam' && !row.verifiedAt" size="small" type="danger">真题·待核实</el-tag>
-            <el-tag v-else-if="row.source === 'real-exam'" size="small" type="success">真题·已核实</el-tag>
-            <el-tag v-else-if="row.aiGenerated && !row.verifiedAt" size="small" type="warning">AI·待确认</el-tag>
-            <el-tag v-else-if="row.aiGenerated" size="small" type="success">AI·已确认</el-tag>
-            <el-tag v-else size="small" type="info" effect="plain">{{ row.source === 'import' ? '导入' : '手动' }}</el-tag>
-            <el-tag v-if="row.analysisAiGenerated" size="small" type="warning" effect="plain" style="margin-top:2px">AI 解析·待核实</el-tag>
-            <el-tag v-else-if="!String(row.analysis || '').trim()" size="small" type="info" effect="plain" style="margin-top:2px">缺解析</el-tag>
+            <!-- #11 审核门（无免审）：所有来源统一 待审核/已过审/已打回 -->
+            <el-tag v-if="row.rejectedAt" size="small" type="danger">已打回</el-tag>
+            <el-tag v-else-if="!row.verifiedAt" size="small" type="warning">待审核</el-tag>
+            <el-tag v-else size="small" type="success">已过审</el-tag>
+            <div>
+              <el-tag size="small" type="info" effect="plain">{{ sourceName(row.source) }}</el-tag>
+              <el-tag v-if="row.aiReviewFlag" size="small" :type="row.aiReviewFlag === 'confirmed_error' ? 'danger' : 'warning'" effect="plain">AI 预审</el-tag>
+              <el-tag v-else-if="row.analysisAiGenerated" size="small" type="warning" effect="plain" style="margin-top:2px">AI 解析·待核实</el-tag>
+              <el-tag v-else-if="!String(row.analysis || '').trim()" size="small" type="info" effect="plain" style="margin-top:2px">缺解析</el-tag>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="(row.aiGenerated || row.source === 'real-exam') && !row.verifiedAt" size="small" type="success" plain @click="confirmQ(row)">确认</el-button>
+            <el-button v-if="!row.verifiedAt" size="small" type="success" plain @click="confirmQ(row)">确认</el-button>
             <el-button size="small" @click="openQ(row)">编辑</el-button>
             <el-popconfirm title="确定删除该题？" @confirm="delQ(row)">
               <template #reference><el-button size="small" type="danger" plain>删除</el-button></template>
@@ -97,6 +100,9 @@
 
     <!-- 新增/编辑题目 -->
     <el-dialog v-model="qDlg" :title="qform.id ? '编辑题目' : '新增题目'" width="640px" top="4vh">
+      <el-alert v-if="editingRejected" type="error" :closable="false" style="margin-bottom:12px"
+        :title="`该题已被审核打回：${editingRejectReason}`"
+        description="修改并保存后将自动回到待审核队列，等待再次审核。" />
       <el-form label-width="70px">
         <el-form-item label="题型">
           <el-select v-model="qform.type" style="width:200px">
@@ -308,6 +314,9 @@ async function doExport(format: string) {
   } finally { exporting.value = false; }
 }
 const qform = reactive<any>({ id: 0, type: 'single', content: '', options: [{ key: 'A', text: '' }, { key: 'B', text: '' }, { key: 'C', text: '' }, { key: 'D', text: '' }], answer: '', analysis: '', difficulty: 3, tags: [] });
+const editingRow = ref<any>(null); // #11：编辑中的原始行（展示打回理由）
+const editingRejected = computed(() => !!(editingRow.value?.rejectedAt && !editingRow.value?.verifiedAt));
+const editingRejectReason = computed(() => editingRow.value?.rejectReason || '（未填写理由）');
 
 /* 确认状态统计 */
 const pendingCount = ref(0);
@@ -326,6 +335,7 @@ const cur = computed(() => reviewList.value[reviewIdx.value] || null);
 
 const typeName = (t: string) => ({ single: '单选', multiple: '多选', judge: '判断', fill: '填空', essay: '简答' }[t] || t);
 const typeTag = (t: string) => ({ single: 'primary', multiple: 'warning', judge: 'success', fill: 'info', essay: 'danger' }[t] || 'info');
+const sourceName = (s: string) => ({ manual: '手工', import: '导入', 'real-exam': '真题', ai: 'AI 生成' }[s] || s || '手工');
 const answerPlaceholder = computed(() => ({ single: '如：A', multiple: '如：A,B,C', judge: '如：正确/错误', fill: '多空用 | 分隔，如：先进后出|先进先出', essay: '参考要点' }[qform.type] || ''));
 /** 选项是否属于正确答案（多选答案形如 A,B,C） */
 const isCorrectOption = (q: any, key: string) => String(q.answer || '').split(/[,，]/).map(s => s.trim().toUpperCase()).includes(key);
@@ -408,6 +418,7 @@ function reviewSkip() {
 
 function openQ(row?: any) {
   Object.assign(qform, row ? { id: row.id, type: row.type, content: row.content, options: row.options?.length ? row.options.map((o: any) => ({ ...o })) : [], answer: row.answer, analysis: row.analysis || '', difficulty: row.difficulty || 3, tags: row.tags || [] } : { id: 0, type: 'single', content: '', options: [{ key: 'A', text: '' }, { key: 'B', text: '' }, { key: 'C', text: '' }, { key: 'D', text: '' }], answer: '', analysis: '', difficulty: 3, tags: [] });
+  editingRow.value = row || null; // #11：记录打回理由展示
   qDlg.value = true;
 }
 async function saveQ() {

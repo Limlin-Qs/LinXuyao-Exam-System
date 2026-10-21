@@ -59,7 +59,13 @@ export class PracticeService {
     }
     // TASK-007: 知识域筛选（tags[0] 精确匹配，口径与 /stats/domains 一致）
     if (domain) rows = rows.filter(q => (toArr(q.tags)[0] || '未标注') === domain);
-    if (!rows.length) throw new BadRequestException(domain ? `该题库知识域「${domain}」暂无可用题目` : '该题库暂无可用题目');
+    // #11 审核门（严格口径，与组卷/押题统一）：待审核/已打回题不进练习题池（含错题重练模式）
+    const beforeGate = rows.length;
+    rows = rows.filter(q => !!q.verifiedAt);
+    if (!rows.length) {
+      if (beforeGate) throw new BadRequestException(`该题库 ${beforeGate} 道题目均未过审（待审核/已打回），请先在题目审核或题目管理中完成审核`);
+      throw new BadRequestException(domain ? `该题库知识域「${domain}」暂无可用题目` : '该题库暂无可用题目');
+    }
     if (mode === 'random') rows = rows.sort(() => Math.random() - 0.5);
     else rows.sort((a, b) => a.id - b.id);
     const count = Math.min(Number(body.count || 20), rows.length);

@@ -23,6 +23,11 @@ export class ImportQuestionsDto {
   @IsString() @IsNotEmpty() @MaxLength(IMPORT_MAX_CONTENT) content!: string;
 }
 
+/** #11 审核门：打回必须填写理由（提交者修改题目时可见，用于定向修正） */
+export class RejectQuestionDto {
+  @IsString() @IsNotEmpty() @MaxLength(500) reason!: string;
+}
+
 /* ---------------- 导入解析 ---------------- */
 function parseTxtQuestions(text: string): any[] {
   const lines = text.split(/\r?\n/);
@@ -178,7 +183,7 @@ export class BanksService {
   }
 
   /* ---- 题目 ---- */
-  async listQuestions(bankId: number, userId: number, role: string, q: { type?: string; tag?: string; aiGenerated?: string; verified?: string; source?: string; missingAnalysis?: string; page?: number; pageSize?: number }) {
+  async listQuestions(bankId: number, userId: number, role: string, q: { type?: string; tag?: string; aiGenerated?: string; verified?: string; reviewStatus?: string; source?: string; missingAnalysis?: string; page?: number; pageSize?: number }) {
     await this.assertBankVisible(bankId, userId, role);
     const page = Number(q.page || 1), pageSize = Math.min(Number(q.pageSize || 20), 100);
     const qb = this.questions.createQueryBuilder('q').where('q.bankId = :id', { id: bankId });
@@ -187,6 +192,10 @@ export class BanksService {
     if (q.source) qb.andWhere('q.source = :src', { src: q.source });
     if (q.aiGenerated === '0' || q.aiGenerated === '1') qb.andWhere('q.aiGenerated = :aig', { aig: Number(q.aiGenerated) });
     if (q.verified === '0' || q.verified === '1') qb.andWhere(q.verified === '1' ? 'q.verifiedAt IS NOT NULL' : 'q.verifiedAt IS NULL');
+    // #11 审核门状态筛选：pending=待审核 rejected=已打回 approved=已过审
+    if (q.reviewStatus === 'pending') qb.andWhere('q.verifiedAt IS NULL AND q.rejectedAt IS NULL');
+    else if (q.reviewStatus === 'rejected') qb.andWhere('q.rejectedAt IS NOT NULL');
+    else if (q.reviewStatus === 'approved') qb.andWhere('q.verifiedAt IS NOT NULL');
     // 调优批次1/需求4：缺解析筛选（空或纯空白均视为缺）
     if (q.missingAnalysis === '1') qb.andWhere("(q.analysis IS NULL OR TRIM(q.analysis) = '')");
     else if (q.missingAnalysis === '0') qb.andWhere("(q.analysis IS NOT NULL AND TRIM(q.analysis) != '')");
@@ -226,10 +235,21 @@ export class BanksService {
     }
     if (body.difficulty != null) q.difficulty = Number(body.difficulty);
     if (body.tags != null) q.tags = JSON.stringify(body.tags);
-    // TASK-006：AI 生成题的人工确认/取消确认（aiGenerated 标识保留，仅追加确认时间戳）
-    // 真题同构：网上真题均为回忆版且官方不公布答案，必须经人工核对后才写入 verifiedAt（否则不得进正式卷）
-    if (body.verified === true && (q.aiGenerated === 1 || q.source === REAL_EXAM_SOURCE)) q.verifiedAt = new Date();
-    else if (body.verified === false) q.verifiedAt = null;
+    // #11 审核门（无免审）：核实通过适用于所有来源（手工/导入/扫描入库/真题/AI 一律人工过审）
+    // aiGenerated 标识与 source 永远保留；verifiedAt 仅表示人工过审时间
+    const wasRejected = !!q.rejectedAt;
+    const resubmitted = wasRejected && ['type', 'content', 'options', 'answer', 'analysis'].some(k => body[k] != null);
+    if (body.verified === true) {
+      // 通过：落核实时间并清打回标记（已过审重复提交保持原时间戳，不重复发积分）
+      if (!q.verifiedAt) q.verifiedAt = new Date();
+      q.rejectedAt = null; q.rejectReason = null;
+    } else if (body.verified === false) {
+      // 取消核实：回到待审核
+      q.verifiedAt = null; q.rejectedAt = null; q.rejectReason = null;
+    } else if (resubmitted) {
+      // 打回后提交者修改题目 → 回到待审核重新排队（打回标记清除，等待再次审核）
+      q.rejectedAt = null; q.rejectReason = null;
+    }
     // 需求5：核实通过（verifiedAt 由空落值）同事务给上传者发积分（幂等）
     return this.dataSource.transaction(async (manager) => {
       const saved = await manager.getRepository(Question).save(q);
@@ -238,7 +258,7 @@ export class BanksService {
     });
   }
 
-  /** 批量确认：仅作用于本题库内的 AI 生成题（aiGenerated=1）与真题（source=real-exam） */
+  /** 批量确认：#11 审核门无免审后，适用于本题库内所有题目（手工/导入/扫描/真题/AI 一视同仁） */
   async verifyQuestions(bankId: number, userId: number, role: string, body: { ids: number[] }) {
     const bank = await this.assertBankOwner(bankId, userId, role);
     const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0))];
@@ -246,18 +266,73 @@ export class BanksService {
     if (ids.length > 200) throw new BadRequestException('单次最多确认 200 道题');
     return this.dataSource.transaction(async (manager) => {
       const qRepo = manager.getRepository(Question);
-      const rows = (await qRepo.findBy({ bankId, id: In(ids) })).filter(q => q.aiGenerated === 1 || q.source === REAL_EXAM_SOURCE);
+      const rows = await qRepo.findBy({ bankId, id: In(ids) });
       const now = new Date();
       let verified = 0;
       for (const q of rows) {
         if (q.verifiedAt) { verified++; continue; } // 幂等：已核实不重复落时间戳、不重复发积分，但计入本次确认数
         q.verifiedAt = now;
+        q.rejectedAt = null; q.rejectReason = null;
         await qRepo.save(q);
         await awardQuestionVerifyPoints(manager, q, bank);
         verified++;
       }
       return { ok: true, verified };
     });
+  }
+
+  /** #11 审核门：打回（必须填理由）。已过审题打回时同时取消核实；打回不发积分 */
+  async rejectQuestion(id: number, userId: number, role: string, body: RejectQuestionDto) {
+    const q = await this.questions.findOneBy({ id });
+    if (!q) throw new NotFoundException('题目不存在');
+    await this.assertBankOwner(q.bankId, userId, role);
+    const reason = String(body.reason || '').trim();
+    if (!reason) throw new BadRequestException('打回必须填写理由');
+    q.verifiedAt = null;
+    q.rejectedAt = new Date();
+    q.rejectReason = reason;
+    await this.questions.save(q);
+    return { ok: true, rejected: true };
+  }
+
+  /**
+   * #11 审核门：管理员跨题库审核队列。
+   * 默认返回全部未过审题（待审核 + 已打回）；status=pending/rejected/approved 可细分。
+   * 返回含 AI 预审标记（仅供参考）与题库名，供独立审核页使用。
+   */
+  async reviewQueue(userId: number, role: string, q: { status?: string; aiFlag?: string; source?: string; bankId?: number; page?: number; pageSize?: number }) {
+    if (role !== 'admin') throw new ForbiddenException('仅管理员可访问审核队列');
+    const page = Number(q.page || 1), pageSize = Math.min(Number(q.pageSize || 20), 100);
+    const qb = this.questions.createQueryBuilder('q');
+    if (q.status === 'pending') qb.where('q.verifiedAt IS NULL AND q.rejectedAt IS NULL');
+    else if (q.status === 'rejected') qb.where('q.rejectedAt IS NOT NULL');
+    else if (q.status === 'approved') qb.where('q.verifiedAt IS NOT NULL');
+    else qb.where('q.verifiedAt IS NULL'); // 默认：待审核 + 已打回（全部未过审）
+    if (q.aiFlag === 'confirmed_error' || q.aiFlag === 'suspected_error') qb.andWhere('q.aiReviewFlag = :flag', { flag: q.aiFlag });
+    else if (q.aiFlag === 'none') qb.andWhere("(q.aiReviewFlag IS NULL OR q.aiReviewFlag = '')");
+    if (q.source) qb.andWhere('q.source = :src', { src: q.source });
+    if (q.bankId) qb.andWhere('q.bankId = :bid', { bid: Number(q.bankId) });
+    const [rows, total] = await qb.orderBy('q.id', 'DESC').skip((page - 1) * pageSize).take(pageSize).getManyAndCount();
+    const bankIds = [...new Set(rows.map(r => r.bankId))];
+    const bankRows = bankIds.length ? await this.banks.find({ where: { id: In(bankIds) } }) : [];
+    const bankMap = new Map(bankRows.map(b => [b.id, b.name]));
+    const cntQb = this.questions.createQueryBuilder('q').where('q.verifiedAt IS NULL');
+    const [pendingCount, rejectedCount] = await Promise.all([
+      cntQb.clone().andWhere('q.rejectedAt IS NULL').getCount(),
+      cntQb.clone().andWhere('q.rejectedAt IS NOT NULL').getCount(),
+    ]);
+    return {
+      total, page, pageSize, pendingCount, rejectedCount,
+      items: rows.map(r => ({
+        id: r.id, bankId: r.bankId, bankName: bankMap.get(r.bankId) || `#${r.bankId}`,
+        type: r.type, content: r.content, options: toArr(r.optionsJson), answer: r.answer,
+        analysis: r.analysis || '', difficulty: r.difficulty, tags: toArr(r.tags),
+        source: r.source, aiGenerated: !!r.aiGenerated,
+        verifiedAt: r.verifiedAt, rejectedAt: r.rejectedAt, rejectReason: r.rejectReason,
+        aiReviewFlag: r.aiReviewFlag || null, aiReviewReason: r.aiReviewReason || null, aiReviewAt: r.aiReviewAt,
+        createdAt: r.createdAt,
+      })),
+    };
   }
   async removeQuestion(id: number, userId: number, role: string) {
     const q = await this.questions.findOneBy({ id });
@@ -326,6 +401,9 @@ export class BanksController {
   @Get(':id/export') exportQ(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number, @Query('format') format?: string) { return this.svc.exportQuestions(id, u.id, u.role, format || 'json'); }
   @Patch('questions/:qid') updateQ(@CurrentUser() u: any, @Param('qid', ParseIntPipe) qid: number, @Body() b: any) { return this.svc.updateQuestion(qid, u.id, u.role, b); }
   @Delete('questions/:qid') removeQ(@CurrentUser() u: any, @Param('qid', ParseIntPipe) qid: number) { return this.svc.removeQuestion(qid, u.id, u.role); }
+  // #11 审核门：管理员跨题库审核队列与打回端点（无免审，所有来源入库即待审）
+  @Get('review/queue') reviewQueue(@CurrentUser() u: any, @Query() q: any) { return this.svc.reviewQueue(u.id, u.role, q); }
+  @Post('questions/:qid/reject') rejectQ(@CurrentUser() u: any, @Param('qid', ParseIntPipe) qid: number, @Body() b: RejectQuestionDto) { return this.svc.rejectQuestion(qid, u.id, u.role, b); }
 }
 
 @Module({

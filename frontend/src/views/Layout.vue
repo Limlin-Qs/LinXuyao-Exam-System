@@ -22,6 +22,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useUserStore } from '../store';
 
@@ -29,9 +30,10 @@ const route = useRoute();
 const router = useRouter();
 const store = useUserStore();
 
-const menus = [
+const allMenus = [
   { path: '/dashboard', title: '学习总览', icon: 'Odometer' },
   { path: '/banks', title: '题库管理', icon: 'Collection' },
+  { path: '/review-queue', title: '题目审核', icon: 'Checked', admin: true },
   { path: '/practice', title: '智能练习', icon: 'EditPen' },
   { path: '/case', title: '案例分析', icon: 'Document' },
   { path: '/essay', title: '论文训练', icon: 'Notebook' },
@@ -44,6 +46,8 @@ const menus = [
   { path: '/ai', title: 'AI 助手', icon: 'MagicStick' },
   { path: '/kb', title: '知识库', icon: 'FolderOpened' },
 ];
+// 管理员菜单仅做展示控制，接口侧仍由角色守卫校验
+const menus = computed(() => allMenus.filter(m => !(m as any).admin || store.isAdmin));
 
 function logout() {
   store.logout();

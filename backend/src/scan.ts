@@ -1,10 +1,11 @@
-import { Module, Controller, Get, Post, Patch, Delete, Body, Param, Query, Injectable, UseGuards, BadRequestException, NotFoundException, ForbiddenException, ParseIntPipe } from '@nestjs/common';
+import { Module, Controller, Get, Post, Patch, Delete, Body, Param, Query, Injectable, UseGuards, BadRequestException, NotFoundException, ForbiddenException, ParseIntPipe, Optional, Inject } from '@nestjs/common';
 import { TypeOrmModule, InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ScanJob, ScanJobItem, Question, QuestionBank, WrongQuestion } from './entities';
 import { JwtAuthGuard, CurrentUser, REAL_EXAM_SOURCE, toJson } from './common';
+import { AiService, AiModule } from './ai';
 
 /* ================= 纯函数：OCR 文本结构化（固定样例测试见 scan.spec.ts） ================= */
 
@@ -251,6 +252,8 @@ export class ScanService {
     @InjectRepository(QuestionBank) private banks: Repository<QuestionBank>,
     @InjectRepository(WrongQuestion) private wrong: Repository<WrongQuestion>,
     @InjectDataSource() private dataSource: DataSource,
+    // #11 审核门：入库后自动 AI 预审（可选注入，纯函数单测无需构造）
+    @Optional() @Inject(AiService) private ai?: AiService,
   ) {}
 
   /** 任务归属校验：仅创建者（或 admin）可读写 */
@@ -465,6 +468,12 @@ export class ScanService {
       job.finishedAt = new Date();
       await manager.getRepository(ScanJob).save(job);
 
+      // #11 审核门：入库题自动 AI 预审（最多前 20 题，失败静默不影响入库结果；标记仅供审核参考）
+      if (this.ai && imported.length) {
+        const ids = imported.slice(0, 20).map(x => x.questionId);
+        void this.ai.preReviewQuestions(ids).catch(() => {});
+      }
+
       return {
         ok: true,
         imported: imported.length,
@@ -499,7 +508,7 @@ export class ScanController {
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([ScanJob, ScanJobItem, Question, QuestionBank, WrongQuestion])],
+  imports: [TypeOrmModule.forFeature([ScanJob, ScanJobItem, Question, QuestionBank, WrongQuestion]), AiModule], // #11：入库后自动 AI 预审
   controllers: [ScanController],
   providers: [ScanService],
 })

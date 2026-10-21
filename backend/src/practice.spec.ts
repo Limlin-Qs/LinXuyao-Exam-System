@@ -28,10 +28,11 @@ describe('PracticeService', () => {
     userId = user.id;
     const bank = await ds.getRepository(QuestionBank).save({ name: 'test-bank', subject: 'test', visibility: 'shared', ownerId: userId, tags: '[]' });
     bankId = bank.id;
+    // #11 审核门：手工/导入题入库需过审才进练习题池；此处置 verifiedAt 模拟存量回填（migrate-review-gate）
     const qs = await ds.getRepository(Question).save([
-      { bankId, type: 'single', content: 'Q1', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0 },
-      { bankId, type: 'judge', content: 'Q2', answer: '正确', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0 },
-      { bankId, type: 'single', content: 'Q3', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'B', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0 },
+      { bankId, type: 'single', content: 'Q1', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0, verifiedAt: new Date() },
+      { bankId, type: 'judge', content: 'Q2', answer: '正确', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0, verifiedAt: new Date() },
+      { bankId, type: 'single', content: 'Q3', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'B', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0, verifiedAt: new Date() },
     ]);
     qs.forEach(q => { seededAnswers[q.id] = q.answer; });
   });
@@ -182,10 +183,10 @@ describe('PracticeService', () => {
     beforeAll(async () => {
       dbank = (await ds.getRepository(QuestionBank).save({ name: 'domain-bank', subject: 'test', visibility: 'shared', ownerId: userId, tags: '[]' })).id;
       const single = (content: string, tags: string) =>
-        ({ bankId: dbank, type: 'single', content, optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags, source: 'manual', aiGenerated: 0 });
+        ({ bankId: dbank, type: 'single', content, optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags, source: 'manual', aiGenerated: 0, verifiedAt: new Date() });
       const rows = await ds.getRepository(Question).save([
         single('d1', '["域X"]'),
-        { bankId: dbank, type: 'judge', content: 'd2', answer: '正确', difficulty: 3, tags: '["域X"]', source: 'manual', aiGenerated: 0 },
+        { bankId: dbank, type: 'judge', content: 'd2', answer: '正确', difficulty: 3, tags: '["域X"]', source: 'manual', aiGenerated: 0, verifiedAt: new Date() },
         single('d3', '["域Y"]'),
         single('d4', '[]'),
       ]);
@@ -252,7 +253,7 @@ describe('练习记录 bankName 映射', () => {
     const bank = await ds.getRepository(QuestionBank).save({ name: 'bankName回归库', subject: 'test', visibility: 'shared', ownerId: userId, tags: '[]' });
     bankId = bank.id;
     await ds.getRepository(Question).save([
-      { bankId, type: 'single', content: 'Q1', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0 },
+      { bankId, type: 'single', content: 'Q1', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags: '[]', source: 'manual', aiGenerated: 0, verifiedAt: new Date() },
     ]);
   });
 

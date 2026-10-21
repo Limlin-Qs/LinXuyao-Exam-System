@@ -38,7 +38,10 @@ export class ReviewService {
     const rows = await this.wrong.find({ where: { userId, dueAt: LessThanOrEqual(now) }, order: { dueAt: 'ASC' }, take: Math.min(count, 50) });
     const qs = await this.questions.findBy({ id: In(rows.map(r => r.questionId)) });
     const qmap = new Map(qs.map(q => [q.id, q]));
-    const wrongDue = rows.map(w => ({ ...w, kind: 'wrong' as const, question: qmap.get(w.questionId) ? { id: qmap.get(w.questionId)!.id, type: qmap.get(w.questionId)!.type, content: qmap.get(w.questionId)!.content, options: toArr(qmap.get(w.questionId)!.optionsJson), answer: qmap.get(w.questionId)!.answer, analysis: qmap.get(w.questionId)!.analysis } : null }));
+    // #11 审核门：待审/打回题暂不进入复习作答队列（与练习题池口径一致；过审或存量回填后自动恢复）
+    const wrongDue = rows
+      .filter(w => qmap.get(w.questionId)?.verifiedAt)
+      .map(w => { const q = qmap.get(w.questionId)!; return { ...w, kind: 'wrong' as const, question: { id: q.id, type: q.type, content: q.content, options: toArr(q.optionsJson), answer: q.answer, analysis: q.analysis } }; });
     // 需求2：未清除的拿不准标记并入复习队列（仅题目类可作答回看；kind=uncertain）
     const uncertainDue = (await this.uncertain.due(userId, Math.min(count, 50)))
       .filter(u => u.questionId && u.question)

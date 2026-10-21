@@ -55,6 +55,13 @@ export class Question {
   @Column({ default: 0 }) analysisAiGenerated: number; // 0/1
   // TASK-006：AI 生成题人工确认时间（非空 = 已确认，可进正式卷；aiGenerated 标识保留不变）
   @Column({ type: 'datetime', nullable: true }) verifiedAt: Date;
+  // 调优批次2/#11 审核门：打回时间与理由（rejectedAt 非空 = 已打回；提交者修改题目后清空回到待审核）
+  @Column({ type: 'datetime', nullable: true }) rejectedAt: Date;
+  @Column({ type: 'text', nullable: true }) rejectReason: string;
+  // #11 AI 预审两级标记（仅参考，不作最终结论；confirmed_error=明确错误 suspected_error=疑似问题，无问题为空）
+  @Column({ type: 'varchar', length: 32, nullable: true }) aiReviewFlag: string;
+  @Column({ type: 'text', nullable: true }) aiReviewReason: string;
+  @Column({ type: 'datetime', nullable: true }) aiReviewAt: Date;
   @CreateDateColumn() createdAt: Date;
   @UpdateDateColumn() updatedAt: Date;
 }

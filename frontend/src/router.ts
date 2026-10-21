@@ -12,6 +12,7 @@ const routes = [
       { path: 'banks', component: () => import('./views/Banks.vue'), meta: { title: '题库管理' } },
       { path: 'banks/:id/questions', component: () => import('./views/Questions.vue'), meta: { title: '题目管理' } },
       { path: 'banks/:id/scan', component: () => import('./views/ScanImport.vue'), meta: { title: '扫描入库' } },
+      { path: 'review-queue', component: () => import('./views/ReviewQueue.vue'), meta: { title: '题目审核', admin: true } },
       { path: 'practice', component: () => import('./views/Practice.vue'), meta: { title: '智能练习' } },
       { path: 'case', component: () => import('./views/CaseWorkspace.vue'), meta: { title: '案例分析' } },
       { path: 'essay', component: () => import('./views/EssayWorkspace.vue'), meta: { title: '论文训练' } },
@@ -33,6 +34,8 @@ router.beforeEach((to) => {
   const store = useUserStore();
   if (!to.meta.public && !store.isLogin) return '/login';
   if (to.path === '/login' && store.isLogin) return '/dashboard';
+  // 管理员页面（如题目审核）前端仅做导航拦截，服务端仍有角色校验
+  if (to.meta.admin && !store.isAdmin) return '/dashboard';
   return true;
 });
 

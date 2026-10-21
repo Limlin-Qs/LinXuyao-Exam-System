@@ -45,7 +45,7 @@ describe('真题准入闸门 - real exam gate', () => {
     const qRepo = ds.getRepository(Question);
     const mk = (over: Partial<Question> & { content: string }) =>
       qRepo.save({ bankId, type: 'single', optionsJson: JSON.stringify([{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }]), answer: 'A', difficulty: 3, tags: '[]', aiGenerated: 0, ...over } as any);
-    qManual = await mk({ content: 'manual-q', source: 'manual' });
+    qManual = await mk({ content: 'manual-q', source: 'manual', verifiedAt: new Date() }); // #11：存量手工题视为已回填过审（migrate-review-gate）
     qRealPending = await mk({ content: 'real-q-pending', source: REAL_EXAM_SOURCE });
     qRealVerified = await mk({ content: 'real-q-verified', source: REAL_EXAM_SOURCE, verifiedAt: new Date() });
     qAiVerified = await mk({ content: 'ai-q-verified', source: 'ai', aiGenerated: 1, verifiedAt: new Date() });
@@ -53,12 +53,9 @@ describe('真题准入闸门 - real exam gate', () => {
 
   afterAll(async () => { await ds.destroy(); });
 
-  test('isExamPoolEligible：非 AI 题/已确认 AI 题/已核实真题准入，未核实真题排除', () => {
-    expect(isExamPoolEligible({ aiGenerated: 0, verifiedAt: null, source: 'manual' })).toBe(true);
-    expect(isExamPoolEligible({ aiGenerated: 1, verifiedAt: new Date(), source: 'ai' })).toBe(true);
-    expect(isExamPoolEligible({ aiGenerated: 0, verifiedAt: new Date(), source: REAL_EXAM_SOURCE })).toBe(true);
-    expect(isExamPoolEligible({ aiGenerated: 0, verifiedAt: null, source: REAL_EXAM_SOURCE })).toBe(false);
-    expect(isExamPoolEligible({ aiGenerated: 1, verifiedAt: null, source: 'ai' })).toBe(false);
+  test('isExamPoolEligible（#11 收口）：verifiedAt 非空才准入，与来源/AI 标识无关', () => {
+    expect(isExamPoolEligible({ verifiedAt: new Date() })).toBe(true);
+    expect(isExamPoolEligible({ verifiedAt: null })).toBe(false);
   });
 
   test('组卷池排除未核实真题：只抽到 manual + 已核实真题 + 已确认 AI 题', async () => {
@@ -69,10 +66,10 @@ describe('真题准入闸门 - real exam gate', () => {
     expect(papers.some(p => p.questionId === qRealPending.id)).toBe(false);
   });
 
-  test('可组卷数量不足时给出真题提示且不落孤儿考试', async () => {
+  test('可组卷数量不足时给出明确提示且不落孤儿考试', async () => {
     const before = await ds.getRepository(Exam).count();
     await expect(exams.create(adminId, 'admin', { name: 'gate-fail', bankId, config: { single: { count: 4, score: 1 } } }))
-      .rejects.toThrow('真题需核对答案后再进正式卷');
+      .rejects.toThrow('可组卷题目数量不足');
     expect(await ds.getRepository(Exam).count()).toBe(before);
   });
 
@@ -95,10 +92,10 @@ describe('真题准入闸门 - real exam gate', () => {
     expect((await ds.getRepository(Question).findOneBy({ id: qRealPending.id }))!.verifiedAt).toBeNull();
   });
 
-  test('批量确认作用于真题与 AI 题（含来源筛选）', async () => {
+  test('批量确认作用于所有未过审题（含真题；已过审题幂等计入）', async () => {
     const r = await banks.verifyQuestions(bankId, adminId, 'admin', { ids: [qRealPending.id, qAiVerified.id, qManual.id] });
-    expect(r.verified).toBe(2); // 真题 1 + AI 题 1；非 AI 非真题不受影响
-    expect((await ds.getRepository(Question).findOneBy({ id: qManual.id }))!.verifiedAt).toBeNull();
+    expect(r.verified).toBe(3); // 真题新过审 1 + 已过审 AI 题/手工题幂等计入（#11 后手工题同样适用）
+    expect((await ds.getRepository(Question).findOneBy({ id: qManual.id }))!.verifiedAt).not.toBeNull();
 
     const pendingReal = await banks.listQuestions(bankId, adminId, 'admin', { source: REAL_EXAM_SOURCE, verified: '0' });
     expect(pendingReal.total).toBe(0);

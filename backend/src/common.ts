@@ -59,24 +59,24 @@ export const toJson = (s: any, def: any) => {
 export const norm = (s: string) => (s || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
 /* ---------- 组卷/押题统一题池口径 ----------
- * 规则（docs/knowledge-map.md 第三节）：
- *   - 非 AI 题：可进正式卷
- *   - AI 生成题：verifiedAt 非空（已人工确认）才可进正式卷
- *   - 真题（source=real-exam）：官方从不公布标准答案，网上均为回忆版，答案未经人工核对不得进正式卷
- * 练习与复习不受此口径限制。
+ * 规则（调优批次2/#11 审核门，2026-10-20 收口）：
+ *   - 所有题目（手工/导入/扫描/AI 生成，含管理员上传）一律经人工审核，verifiedAt 非空（已过审）才可进正式卷
+ *   - 打回（rejectedAt 非空）与待审核题不进练习题池与组卷/押题题池
+ *   - 真题（source=real-exam）官方不公布答案，答案未经人工核对不得当作标准答案使用
+ * 历史数据由 migrate-review-gate.ts 回填（非 AI 非真题存量题视为已过审）。
  */
 export const REAL_EXAM_SOURCE = 'real-exam';
 
-/** 判断题目是否可进入正式组卷/押题口径（exams.ts 组卷、ai.ts 押题共用，避免口径分叉） */
-export const isExamPoolEligible = (q: { aiGenerated?: number | boolean | null; verifiedAt?: Date | null; source?: string | null }): boolean =>
-  !!q.verifiedAt || (!q.aiGenerated && q.source !== REAL_EXAM_SOURCE);
+/** 判断题目是否可进入正式组卷/押题口径（exams.ts 组卷、ai.ts 押题、practice.ts 练习题池共用，避免口径分叉） */
+export const isExamPoolEligible = (q: { verifiedAt?: Date | null }): boolean => !!q.verifiedAt;
 
 /**
- * 案例题/论文题准入闸门（与 isExamPoolEligible 严格同口径，供 cases.ts / essays.ts 共用）：
+ * 案例题/论文题准入闸门（供 cases.ts / essays.ts 共用）：
  *   - 非 AI 题：可进入案例/论文训练池
  *   - AI 生成题：verifiedAt 非空（已人工确认）才可进入
  *   - 真题（source=real-exam）：答案未经人工核实（verifiedAt 为空）不得进入正式训练池
- * 与综合知识组卷口径保持一致，避免“案例/论文真题未经核实即当作标准训练材料”。
+ * 注意（#11 审核门，2026-10-20）：题目（Question）已收口为 verifiedAt-only 严格口径；
+ * 案例题/论文题沿用本口径与各自的批量核实入口，未纳入统一审核门（如需统一另立批次）。
  */
 export const isCaseExamPoolEligible = (c: { aiGenerated?: number | boolean | null; verifiedAt?: Date | null; source?: string | null }): boolean =>
   !!c.verifiedAt || (!c.aiGenerated && c.source !== REAL_EXAM_SOURCE);

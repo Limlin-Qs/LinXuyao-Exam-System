@@ -48,7 +48,7 @@ describe('AI 题人工确认与组卷池 - TASK-006', () => {
     const qRepo = ds.getRepository(Question);
     const mk = (over: Partial<Question> & { bankId: number; content: string }) =>
       qRepo.save({ type: 'single', optionsJson: optJson, answer: 'A', difficulty: 3, tags: '[]', source: 'ai', aiGenerated: 1, ...over } as any);
-    qManual = await mk({ bankId: bankAId, content: 'manual-q', source: 'manual', aiGenerated: 0 });
+    qManual = await mk({ bankId: bankAId, content: 'manual-q', source: 'manual', aiGenerated: 0, verifiedAt: new Date() }); // #11：存量手工题视为已回填过审（migrate-review-gate）
     qAiVerified = await mk({ bankId: bankAId, content: 'ai-verified', verifiedAt: new Date() });
     qAiPending1 = await mk({ bankId: bankAId, content: 'ai-pending-1' });
     qAiPending2 = await mk({ bankId: bankAId, content: 'ai-pending-2' });
@@ -82,14 +82,13 @@ describe('AI 题人工确认与组卷池 - TASK-006', () => {
     expect(q!.verifiedAt).toBeNull();
   });
 
-  test('批量确认仅作用于本题库的 AI 生成题', async () => {
-    const res = await banks.verifyQuestions(bankAId, adminId, 'admin', { ids: [qAiPending1.id, qAiPending2.id, qManual.id, qAiOtherBank.id] });
+  test('#11 无免审：批量确认作用于本题库所有未过审题，他库题不受影响', async () => {
+    const res = await banks.verifyQuestions(bankAId, adminId, 'admin', { ids: [qAiPending1.id, qAiPending2.id, qAiOtherBank.id] });
     expect(res.verified).toBe(2);
     const qRepo = ds.getRepository(Question);
     expect((await qRepo.findOneBy({ id: qAiPending1.id }))!.verifiedAt).not.toBeNull();
     expect((await qRepo.findOneBy({ id: qAiPending2.id }))!.verifiedAt).not.toBeNull();
-    // 非 AI 题与他库题不受影响
-    expect((await qRepo.findOneBy({ id: qManual.id }))!.verifiedAt).toBeNull();
+    // 他库题不受影响
     expect((await qRepo.findOneBy({ id: qAiOtherBank.id }))!.verifiedAt).toBeNull();
   });
 

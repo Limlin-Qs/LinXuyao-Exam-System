@@ -10,6 +10,10 @@
       <el-button v-if="stage === 'done'" type="primary" @click="$router.push(`/banks/${bankId}/questions`)">去题目管理</el-button>
     </div>
 
+    <!-- O-005① 顶部预期提示（降级定位）：与下方上传区限制文案去重合并，草稿/校对说明仅在此出现 -->
+    <el-alert type="info" :closable="false" class="mb"
+      title="扫描入库适用于清晰彩色扫描件/图片的辅助录入；识别能力有限，识别结果仅作草稿，逐条校对后确认入库。" />
+
     <!-- 步骤1：识别入口 -->
     <div v-if="stage === 'input' || stage === 'recognizing'" class="card mb">
       <el-steps :active="1" simple style="margin-bottom:16px">

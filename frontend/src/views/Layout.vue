@@ -2,9 +2,17 @@
   <div class="layout">
     <aside class="aside">
       <div class="logo">🎓 琳煦垚考试测评</div>
-      <div v-for="m in menus" :key="m.path" class="menu-item" :class="{ active: route.path === m.path }" @click="router.push(m.path)">
-        <el-icon><component :is="m.icon" /></el-icon>
-        <span>{{ m.title }}</span>
+      <div v-for="g in visibleGroups" :key="g.title" class="menu-group">
+        <div class="menu-group-title" @click="toggleGroup(g.title)">
+          <span>{{ g.title }}</span>
+          <el-icon class="menu-arrow" :class="{ closed: collapsed[g.title] }"><component :is="'ArrowRight'" /></el-icon>
+        </div>
+        <div v-show="!collapsed[g.title]">
+          <div v-for="m in g.items" :key="m.path" class="menu-item" :class="{ active: route.path === m.path }" @click="router.push(m.path)">
+            <el-icon><component :is="m.icon" /></el-icon>
+            <span>{{ m.title }}</span>
+          </div>
+        </div>
       </div>
     </aside>
     <div class="main">
@@ -22,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useUserStore } from '../store';
 
@@ -30,24 +38,56 @@ const route = useRoute();
 const router = useRouter();
 const store = useUserStore();
 
-const allMenus = [
-  { path: '/dashboard', title: '学习总览', icon: 'Odometer' },
-  { path: '/banks', title: '题库管理', icon: 'Collection' },
-  { path: '/review-queue', title: '题目审核', icon: 'Checked', admin: true },
-  { path: '/practice', title: '智能练习', icon: 'EditPen' },
-  { path: '/case', title: '案例分析', icon: 'Document' },
-  { path: '/essay', title: '论文训练', icon: 'Notebook' },
-  { path: '/cards', title: '决策训练', icon: 'Postcard' },
-  { path: '/exams', title: '模拟考试', icon: 'Timer' },
-  { path: '/wrong', title: '错题本', icon: 'Warning' },
-  { path: '/review', title: '智能复习', icon: 'Refresh' },
-  { path: '/lookback', title: '回看记录', icon: 'View' },
-  { path: '/points', title: '我的积分', icon: 'Medal' },
-  { path: '/ai', title: 'AI 助手', icon: 'MagicStick' },
-  { path: '/kb', title: '知识库', icon: 'FolderOpened' },
+// O-003 菜单分组：现有 14 项按「备考 / 题库资产 / 数据与设置」归组。
+// 「题目管理」「扫描入库」为题库下钻页（/banks/:id/...，无独立路由），不设顶级菜单项，仍由题库管理进入。
+const groups = [
+  {
+    title: '备考',
+    items: [
+      { path: '/practice', title: '智能练习', icon: 'EditPen' },
+      { path: '/case', title: '案例分析', icon: 'Document' },
+      { path: '/essay', title: '论文训练', icon: 'Notebook' },
+      { path: '/cards', title: '决策训练', icon: 'Postcard' },
+      { path: '/exams', title: '模拟考试', icon: 'Timer' },
+      { path: '/wrong', title: '错题本', icon: 'Warning' },
+      { path: '/review', title: '智能复习', icon: 'Refresh' },
+      { path: '/lookback', title: '回看记录', icon: 'View' },
+    ],
+  },
+  {
+    title: '题库资产',
+    items: [
+      { path: '/banks', title: '题库管理', icon: 'Collection' },
+      { path: '/kb', title: '知识库', icon: 'FolderOpened' },
+      { path: '/review-queue', title: '题目审核', icon: 'Checked', admin: true },
+    ],
+  },
+  {
+    title: '数据与设置',
+    items: [
+      { path: '/dashboard', title: '学习总览', icon: 'Odometer' },
+      { path: '/points', title: '我的积分', icon: 'Medal' },
+      { path: '/ai', title: 'AI 助手', icon: 'MagicStick' },
+    ],
+  },
 ];
 // 管理员菜单仅做展示控制，接口侧仍由角色守卫校验
-const menus = computed(() => allMenus.filter(m => !(m as any).admin || store.isAdmin));
+const visibleGroups = computed(() => groups.map(g => ({ ...g, items: g.items.filter(m => !(m as any).admin || store.isAdmin) })));
+
+// O-003 折叠状态：默认全部展开，localStorage(key=menuCollapsed) 记忆，刷新后保留
+const COLLAPSE_KEY = 'menuCollapsed';
+const defaults: Record<string, boolean> = { 备考: false, 题库资产: false, 数据与设置: false };
+const collapsed = reactive<Record<string, boolean>>({ ...defaults, ...readCollapsed() });
+function readCollapsed(): Record<string, boolean> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}');
+    const picked: Record<string, boolean> = {};
+    for (const k of Object.keys(defaults)) if (typeof saved[k] === 'boolean') picked[k] = saved[k];
+    return picked;
+  } catch { return {}; }
+}
+watch(collapsed, v => localStorage.setItem(COLLAPSE_KEY, JSON.stringify(v)), { deep: true });
+function toggleGroup(title: string) { collapsed[title] = !collapsed[title]; }
 
 function logout() {
   store.logout();

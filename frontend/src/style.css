@@ -30,8 +30,13 @@ body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, s
 .stat-card.clickable:hover { transform: translateY(-2px); }
 
 /* 侧边栏 */
-.aside { width: 216px; background: linear-gradient(180deg, #1f2d3d, #223a5e); color: #c0ccda; height: 100%; overflow-y: auto; }
+.aside { width: 216px; flex-shrink: 0; background: linear-gradient(180deg, #1f2d3d, #223a5e); color: #c0ccda; height: 100%; overflow-y: auto; }
 .aside .logo { padding: 20px 18px; color: #fff; font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+/* O-003 菜单分组：标题小字号弱化色，点击折叠/展开，箭头随状态旋转 */
+.aside .menu-group-title { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px 6px; font-size: 12px; color: rgba(255,255,255,.45); cursor: pointer; user-select: none; letter-spacing: 1px; transition: color .15s; }
+.aside .menu-group-title:hover { color: rgba(255,255,255,.75); }
+.aside .menu-arrow { font-size: 12px; transition: transform .15s; transform: rotate(90deg); }
+.aside .menu-arrow.closed { transform: rotate(0deg); }
 .aside .menu-item { padding: 12px 20px; cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: 14px; transition: all .15s; }
 .aside .menu-item:hover { color: #fff; background: rgba(255,255,255,.08); }
 .aside .menu-item.active { color: #fff; background: #409eff; border-radius: 8px; margin: 0 8px; padding-left: 14px; }

@@ -4,42 +4,56 @@
       <div class="flex gap">
         <el-input v-model="q" placeholder="搜索题库名称/科目" clearable style="width:260px" @keyup.enter="load" />
         <el-button type="primary" plain @click="load">搜索</el-button>
+        <el-select v-model="subjectFilter" clearable placeholder="按科目筛选" style="width:180px">
+          <el-option v-for="s in subjectOptions" :key="s" :label="s" :value="s" />
+        </el-select>
       </div>
       <el-button type="primary" @click="openDialog()"><el-icon><Plus /></el-icon> 新建题库</el-button>
     </div>
 
-    <el-row :gutter="14">
-      <el-col v-for="b in list" :key="b.id" :span="8" style="margin-bottom:14px">
-        <div class="card bank-card">
-          <div class="between">
-            <b style="font-size:15px">{{ b.name }}</b>
-            <el-tag size="small" :type="b.visibility === 'shared' ? 'success' : 'info'">{{ b.visibility === 'shared' ? '共享' : '私有' }}</el-tag>
+    <template v-for="g in groups" :key="g.subject">
+      <div class="bank-group-head">
+        <b>{{ g.subject }}</b>
+        <span class="bank-group-meta">{{ g.count }} 库 · {{ g.totalQuestions }} 题</span>
+      </div>
+      <el-row :gutter="14">
+        <el-col v-for="b in g.items" :key="b.id" :span="8" style="margin-bottom:14px">
+          <div class="card bank-card">
+            <div class="between">
+              <b style="font-size:15px">{{ b.name }}</b>
+              <el-tag size="small" :type="b.visibility === 'shared' ? 'success' : 'info'">{{ b.visibility === 'shared' ? '共享' : '私有' }}</el-tag>
+            </div>
+            <div class="text-muted mt" style="min-height:38px">{{ b.subject }} · {{ b.description || '暂无简介' }}</div>
+            <div class="mt">
+              <span v-for="t in b.tags" :key="t" class="tag-tip">{{ t }}</span>
+            </div>
+            <div class="flex gap mt">
+              <el-tag type="primary" effect="plain">{{ b.questionCount }} 题</el-tag>
+              <el-tag type="warning" effect="plain" v-if="b.stats?.heatSum > 0">热度 {{ b.stats.heatSum }}</el-tag>
+              <el-tag type="success" effect="plain" v-if="b.exchangePoints > 0">兑换价 {{ b.exchangePoints }} 分</el-tag>
+            </div>
+            <div class="flex gap mt" style="justify-content:flex-end">
+              <el-button size="small" type="primary" @click="$router.push(`/banks/${b.id}/questions`)">题目管理</el-button>
+              <el-button size="small" @click="openDialog(b)">编辑</el-button>
+              <el-popconfirm title="删除题库将同时删除其所有题目，确定？" @confirm="del(b)">
+                <template #reference><el-button size="small" type="danger" plain>删除</el-button></template>
+              </el-popconfirm>
+            </div>
           </div>
-          <div class="text-muted mt" style="min-height:38px">{{ b.subject }} · {{ b.description || '暂无简介' }}</div>
-          <div class="mt">
-            <span v-for="t in b.tags" :key="t" class="tag-tip">{{ t }}</span>
-          </div>
-          <div class="flex gap mt">
-            <el-tag type="primary" effect="plain">{{ b.questionCount }} 题</el-tag>
-            <el-tag type="warning" effect="plain" v-if="b.stats?.heatSum > 0">热度 {{ b.stats.heatSum }}</el-tag>
-            <el-tag type="success" effect="plain" v-if="b.exchangePoints > 0">兑换价 {{ b.exchangePoints }} 分</el-tag>
-          </div>
-          <div class="flex gap mt" style="justify-content:flex-end">
-            <el-button size="small" type="primary" @click="$router.push(`/banks/${b.id}/questions`)">题目管理</el-button>
-            <el-button size="small" @click="openDialog(b)">编辑</el-button>
-            <el-popconfirm title="删除题库将同时删除其所有题目，确定？" @confirm="del(b)">
-              <template #reference><el-button size="small" type="danger" plain>删除</el-button></template>
-            </el-popconfirm>
-          </div>
-        </div>
-      </el-col>
-    </el-row>
+        </el-col>
+      </el-row>
+    </template>
     <el-empty v-if="!list.length" description="暂无题库，点击右上角新建" />
+    <el-empty v-else-if="!groups.length" description="当前科目筛选下无匹配题库" />
 
     <el-dialog v-model="dlg" :title="form.id ? '编辑题库' : '新建题库'" width="460px">
       <el-form label-width="80px">
         <el-form-item label="题库名称"><el-input v-model="form.name" /></el-form-item>
-        <el-form-item label="科目"><el-input v-model="form.subject" placeholder="如：软考中级、英语四级" /></el-form-item>
+        <el-form-item label="科目">
+          <el-select v-model="form.subject" filterable allow-create default-first-option placeholder="选择已有科目或输入新科目" style="width:100%">
+            <el-option v-for="s in subjectOptions" :key="s" :label="s" :value="s" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="简介"><el-input v-model="form.description" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="标签"><el-select v-model="form.tags" multiple filterable allow-create default-first-option placeholder="回车添加标签" style="width:100%"><el-option v-for="t in form.tags" :key="t" :value="t" /></el-select></el-form-item>
         <el-form-item label="可见性">
@@ -63,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
 
@@ -71,6 +85,33 @@ const list = ref<any[]>([]);
 const q = ref('');
 const dlg = ref(false);
 const form = reactive<any>({ id: 0, name: '', subject: '', description: '', tags: [], visibility: 'private', exchangePoints: 0 });
+const subjectFilter = ref('');
+
+// 科目选项：当前列表去重（空科目不进选项）
+const subjectOptions = computed(() => [...new Set(list.value.map(b => (b.subject || '').trim()).filter(Boolean))]);
+
+// 按科目分组：组间按组内最新 updatedAt 倒序（最活跃在前），组内沿用接口的 updatedAt 倒序；空科目归「未分类」恒排最后
+const groups = computed(() => {
+  const map = new Map<string, any[]>();
+  for (const b of list.value) {
+    const key = (b.subject || '').trim() || '未分类';
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(b);
+  }
+  const gs = [...map.entries()].map(([subject, items]) => ({
+    subject,
+    items,
+    count: items.length,
+    totalQuestions: items.reduce((s, b) => s + (Number(b.questionCount) || 0), 0),
+    latest: Math.max(...items.map(b => new Date(b.updatedAt || 0).getTime() || 0)),
+  }));
+  gs.sort((a, b) => {
+    if (a.subject === '未分类') return 1;
+    if (b.subject === '未分类') return -1;
+    return b.latest - a.latest;
+  });
+  return subjectFilter.value ? gs.filter(g => g.subject === subjectFilter.value) : gs;
+});
 
 async function load() {
   list.value = await api.get('/banks', { params: { q: q.value || undefined } });
@@ -96,3 +137,9 @@ async function del(b: any) {
 }
 onMounted(load);
 </script>
+
+<style scoped>
+.bank-group-head { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--el-border-color-lighter); }
+.bank-group-head b { font-size: 15px; }
+.bank-group-meta { font-size: 12px; color: var(--el-text-color-secondary); }
+</style>

@@ -196,6 +196,54 @@ describe('CasesController route order', () => {
     const response = await fetch(`http://127.0.0.1:${address.port}/cases/records?page=1&pageSize=10&status=reviewed`);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ items: [], total: 0 });
-    expect(listRecords).toHaveBeenCalledWith(7, 1, 10, undefined, 'reviewed', undefined);
+    expect(listRecords).toHaveBeenCalledWith(7, 1, 10, undefined, 'reviewed', undefined, undefined);
+  });
+});
+
+describe('CasesService subject 过滤（TASK-023 我的考试）', () => {
+  let service: CasesService;
+  let ds: DataSource;
+  let userId: number;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
+        TypeOrmModule.forFeature([CaseQuestion, CaseRecord, AiConfig]),
+      ],
+      providers: [CasesService],
+    }).compile();
+    service = moduleRef.get(CasesService);
+    ds = moduleRef.get(DataSource);
+
+    const user = await ds.getRepository(User).save({ username: 'exam-line-user', password: 'x', role: 'user' });
+    userId = user.id;
+    const subQuestionsJson = JSON.stringify([{ index: 1, question: '如何设计？', maxScore: 10, referencePoints: ['边界清晰'] }]);
+    const rows = await ds.getRepository(CaseQuestion).save([
+      { title: '架构师案例', background: '背景', subject: '系统架构设计师', ownerId: userId, subQuestionsJson: subQuestionsJson, tags: '[]' },
+      { title: 'FDE简答', background: '背景', subject: '智创研发评测', ownerId: userId, subQuestionsJson: subQuestionsJson, tags: '[]' },
+    ]);
+    await ds.getRepository(CaseRecord).save(rows.map((c, i) => ({
+      caseId: c.id, userId, snapshotJson: JSON.stringify({ title: c.title }), status: 'submitted',
+      attemptNumber: 1, maxScore: 10, submittedAt: new Date(`2026-10-0${i + 1}T08:00:00.000Z`),
+    })));
+  });
+
+  afterAll(async () => { await ds.destroy(); });
+
+  test('list 按 subject 精确过滤，缺省返回全量', async () => {
+    const fde = await service.list(userId, 1, 10, undefined, undefined, undefined, '智创研发评测');
+    expect(fde.total).toBe(1);
+    expect(fde.items[0].title).toBe('FDE简答');
+    expect((await service.list(userId, 1, 10, undefined, undefined, undefined, '系统架构设计师')).items[0].title).toBe('架构师案例');
+    expect((await service.list(userId, 1, 10)).total).toBe(2);
+  });
+
+  test('listRecords 经案例题 subject 过滤历史记录，缺省全量', async () => {
+    const fde = await service.listRecords(userId, 1, 10, undefined, undefined, undefined, '智创研发评测');
+    expect(fde.total).toBe(1);
+    expect(fde.items[0].caseTitle).toBe('FDE简答');
+    expect((await service.listRecords(userId, 1, 10, undefined, undefined, undefined, '系统架构设计师')).total).toBe(1);
+    expect((await service.listRecords(userId, 1, 10)).total).toBe(2);
   });
 });

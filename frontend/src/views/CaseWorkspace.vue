@@ -287,6 +287,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import api from '../api';
+import { useUserStore } from '../store';
 
 const MISSED_TYPES = ['知识不会', '约束遗漏', '质量属性遗漏', '方案无取舍', '表达不准确', '时间不足'];
 const pageSize = 10;
@@ -422,6 +423,7 @@ const detailReturnStage = ref<'history' | 'mistakes'>('history');
 const mistakeSummary = ref<CaseMistakeSummary | null>(null);
 const mistakesLoading = ref(false);
 const route = useRoute();
+const userStore = useUserStore();
 
 onMounted(async () => {
   timer = setInterval(() => usedSeconds.value++, 1000);
@@ -441,7 +443,8 @@ watch(left, (v) => { if (v <= 0 && stage.value === 'work') doSubmit(true); });
 async function loadCases() {
   loading.value = true;
   try {
-    const r = await api.get('/cases', { params: { page: page.value, pageSize } });
+    // 「我的考试」按当前考试线过滤（TASK-023）；进入某题训练后按 id 取详情，不受此过滤影响
+    const r = await api.get('/cases', { params: { page: page.value, pageSize, subject: userStore.currentExam } });
     cases.value = r.items; total.value = r.total;
   } finally { loading.value = false; }
 }
@@ -547,6 +550,7 @@ async function loadHistory() {
         caseId: historyCaseId.value,
         status: historyStatus.value,
         missedType: historyMissedType.value,
+        subject: userStore.currentExam,
       },
     });
     historyRecords.value = r.items;

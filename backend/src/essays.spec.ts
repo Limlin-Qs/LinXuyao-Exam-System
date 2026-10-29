@@ -168,4 +168,17 @@ describe('EssaysService', () => {
     await service.verifyEssays(adminId, 'admin', { ids: [real.id], verified: false });
     expect((await ds.getRepository(EssayQuestion).findOneBy({ id: real.id }))!.verifiedAt).toBeNull();
   });
+
+  test('listSets 按 subject 过滤（TASK-023 我的考试），缺省全量', async () => {
+    await service.create(adminId, 'admin', {
+      title: 'FDE论文线预留', subject: '智创研发评测', setKey: 'FDE-2026', year: '2026', session: 'h2',
+      orderIndex: 1, requirements,
+    });
+    const fde = await service.listSets(adminId, 1, 10, undefined, '智创研发评测');
+    expect(fde.total).toBe(1);
+    expect(fde.items[0].topics[0].title).toBe('FDE论文线预留');
+    // 既有题目 subject 均为默认值「论文」，按架构师线过滤应排除它们
+    expect((await service.listSets(adminId, 1, 10, undefined, '系统架构设计师')).total).toBe(0);
+    expect((await service.listSets(adminId, 1, 10)).total).toBeGreaterThanOrEqual(3);
+  });
 });

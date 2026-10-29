@@ -179,8 +179,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import api from '../api';
+import { useUserStore } from '../store';
 
 const pageSize = 10;
+const userStore = useUserStore();
 
 type EssayStatus = 'in_progress' | 'submitted' | 'reviewed';
 
@@ -248,7 +250,8 @@ function formatDate(v?: string | null) { return v ? new Date(v).toLocaleString('
 async function loadSets() {
   loading.value = true;
   try {
-    const r: any = await api.get('/essays/sets', { params: { page: page.value, pageSize } });
+    // 「我的考试」按当前考试线过滤（TASK-023）：论文线当前仅架构师有题，过滤防将来其他线接入
+    const r: any = await api.get('/essays/sets', { params: { page: page.value, pageSize, subject: userStore.currentExam } });
     sets.value = r.items; total.value = r.total;
   } finally { loading.value = false; }
 }

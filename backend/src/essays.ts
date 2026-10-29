@@ -152,13 +152,15 @@ export class EssaysService {
   }
 
   /** 套题列表：按 setKey 分组（同一年场次多个论题共享一套） */
-  async listSets(userId: number, page: number, pageSize: number, q?: string) {
+  async listSets(userId: number, page: number, pageSize: number, q?: string, subject?: string) {
     const qb = this.essays.createQueryBuilder('e').select([
       'e.id', 'e.title', 'e.setKey', 'e.year', 'e.session', 'e.orderIndex',
       'e.maxScore', 'e.totalTimeMinutes', 'e.difficulty', 'e.tags',
       'e.source', 'e.aiGenerated', 'e.verifiedAt', 'e.createdAt',
     ]);
     if (q) qb.andWhere('(e.title LIKE :q OR e.setKey LIKE :q OR e.year LIKE :q)', { q: `%${q}%` });
+    // 「我的考试」按考试线过滤（TASK-023）：与 GET /cases 同口径，防将来其他线接入论文题
+    if (subject) qb.andWhere('e.subject = :subject', { subject });
     qb.orderBy('e.setKey', 'DESC').addOrderBy('e.orderIndex', 'ASC');
     const all = await qb.getMany();
 
@@ -476,8 +478,8 @@ export class EssaysController {
   @Post() create(@CurrentUser() u: any, @Body() dto: CreateEssayDto) { return this.svc.create(u.id, u.role, dto); }
 
   // 静态路由必须声明在动态 :id 之前
-  @Get('sets') listSets(@CurrentUser() u: any, @Query('page', new ParseIntPipe({ optional: true })) page?: number, @Query('pageSize', new ParseIntPipe({ optional: true })) pageSize?: number, @Query('q') q?: string) {
-    return this.svc.listSets(u.id, Math.max(1, page || 1), Math.min(50, Math.max(1, pageSize || 10)), q);
+  @Get('sets') listSets(@CurrentUser() u: any, @Query('page', new ParseIntPipe({ optional: true })) page?: number, @Query('pageSize', new ParseIntPipe({ optional: true })) pageSize?: number, @Query('q') q?: string, @Query('subject') subject?: string) {
+    return this.svc.listSets(u.id, Math.max(1, page || 1), Math.min(50, Math.max(1, pageSize || 10)), q, subject);
   }
   @Get('records') listRecords(@CurrentUser() u: any, @Query() query: ListEssayRecordsQueryDto) {
     return this.svc.listRecords(u.id, query.page || 1, query.pageSize || 10, query.questionId, query.status);

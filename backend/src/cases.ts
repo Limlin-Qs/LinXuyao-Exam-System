@@ -80,6 +80,8 @@ export class ListCaseRecordsQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) caseId?: number;
   @IsOptional() @IsIn(['in_progress', 'submitted', 'reviewed']) status?: string;
   @IsOptional() @IsIn(MissedTypeList) missedType?: string;
+  /** 当前备考考试线（TASK-023）：按案例题 subject 过滤历史记录 */
+  @IsOptional() @IsString() @Length(1, 20) subject?: string;
 }
 
 type CaseSnapshot = {
@@ -135,7 +137,7 @@ export class CasesService {
     return { id: c.id, title: c.title, maxScore, subQuestionCount: subQuestions.length };
   }
 
-  async list(userId: number, page: number, pageSize: number, q?: string, source?: string, verified?: string) {
+  async list(userId: number, page: number, pageSize: number, q?: string, source?: string, verified?: string, subject?: string) {
     const qb = this.cases.createQueryBuilder('c').select([
       'c.id', 'c.title', 'c.knowledgeDomain', 'c.subType', 'c.totalTimeMinutes',
       'c.difficulty', 'c.tags', 'c.subQuestionsJson', 'c.createdAt',
@@ -145,6 +147,8 @@ export class CasesService {
     if (source) qb.andWhere('c.source = :source', { source });
     if (verified === '1') qb.andWhere('c.verifiedAt IS NOT NULL');
     else if (verified === '0') qb.andWhere('c.verifiedAt IS NULL');
+    // 「我的考试」按考试线过滤（TASK-023）：subject=当前备考考试名，缺省=全量
+    if (subject) qb.andWhere('c.subject = :subject', { subject });
     qb.orderBy('c.id', 'DESC').skip((page - 1) * pageSize).take(pageSize);
     const [items, total] = await qb.getManyAndCount();
     const caseIds = items.map(c => c.id);
@@ -346,11 +350,13 @@ export class CasesService {
     };
   }
 
-  async listRecords(userId: number, page: number, pageSize: number, caseId?: number, status?: string, missedType?: string) {
+  async listRecords(userId: number, page: number, pageSize: number, caseId?: number, status?: string, missedType?: string, subject?: string) {
     const qb = this.records.createQueryBuilder('r').where('r.userId = :userId', { userId });
     if (caseId) qb.andWhere('r.caseId = :caseId', { caseId });
     if (status) qb.andWhere('r.status = :status', { status });
     if (missedType) qb.andWhere('r.reviewJson LIKE :missedType', { missedType: `%"${missedType}"%` });
+    // 按考试线过滤历史记录：记录表无 subject，子查询回联案例题（案例已被删除的历史记录在该线下不显示）
+    if (subject) qb.andWhere('r.caseId IN (SELECT id FROM case_questions WHERE subject = :subject)', { subject });
     qb.orderBy('r.id', 'DESC').skip((page - 1) * pageSize).take(pageSize);
     const [items, total] = await qb.getManyAndCount();
     // 批量取案例标题
@@ -489,11 +495,11 @@ export class CasesController {
   constructor(private svc: CasesService) {}
 
   @Post() create(@CurrentUser() u: any, @Body() dto: CreateCaseDto) { return this.svc.create(u.id, u.role, dto); }
-  @Get() list(@CurrentUser() u: any, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('q') q?: string, @Query('source') source?: string, @Query('verified') verified?: string) {
+  @Get() list(@CurrentUser() u: any, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('q') q?: string, @Query('source') source?: string, @Query('verified') verified?: string, @Query('subject') subject?: string) {
     // 手动收敛分页：避免 ParseIntPipe(optional) 在“仅传 pageSize”时报 400，并统一上限
     const p = Math.max(1, Number(page) || 1);
     const ps = Math.min(50, Math.max(1, Number(pageSize) || 10));
-    return this.svc.list(u.id, p, ps, q, source, verified);
+    return this.svc.list(u.id, p, ps, q, source, verified, subject);
   }
 
   // 批量核实（案例准入闸门）；静态路由须在动态 :id 之前
@@ -501,7 +507,7 @@ export class CasesController {
 
   // 静态 records 路由必须声明在动态 :id 之前，避免 records 被 ParseIntPipe 当成案例 id。
   @Get('records') listRecords(@CurrentUser() u: any, @Query() query: ListCaseRecordsQueryDto) {
-    return this.svc.listRecords(u.id, query.page || 1, query.pageSize || 10, query.caseId, query.status, query.missedType);
+    return this.svc.listRecords(u.id, query.page || 1, query.pageSize || 10, query.caseId, query.status, query.missedType, query.subject);
   }
   @Get('records/:id') recordDetail(@CurrentUser() u: any, @Param('id', ParseIntPipe) id: number) { return this.svc.recordDetail(id, u.id); }
   @Get('mistakes/summary') mistakeSummary(@CurrentUser() u: any) { return this.svc.mistakeSummary(u.id); }

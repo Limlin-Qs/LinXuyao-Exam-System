@@ -42,13 +42,20 @@ const SOURCE_DIR = 'data/real-exams-source';
 interface SetSpec {
   file: string;
   bankName: string;
-  year: '2024' | '2025';
+  year: '2023' | '2024' | '2025' | '2026';
   term: 'h1' | 'h2';
   termLabel: string;
   questionTags: string[];
+  subject?: string;
 }
 
 const SETS: SetSpec[] = [
+  {
+    file: '2023下半年-综合知识.md',
+    bankName: '系统架构设计师·2023下半年·综合知识',
+    year: '2023', term: 'h2', termLabel: '下半年',
+    questionTags: ['系统架构设计师', '综合知识', '真题', '2023下半年'],
+  },
   {
     file: '2024下半年-综合知识.md',
     bankName: '系统架构设计师·2024下半年·综合知识 (回忆版·待核实)',
@@ -69,10 +76,23 @@ const SETS: SetSpec[] = [
   },
 ];
 
-const BANK_DESC = (s: SetSpec) =>
-  `TASK-020 真题入库。来源：GitHub YoungHong1992/ruankao-senior-architecture-designer 清洗版（回忆版）。官方不公布标准答案，答案需人工核实后方可进正式卷/押题。`;
+// 智创中心FDE评测卷：官方含答案版doc转md，subject覆盖，描述与标签走FDE口径（非回忆版）
+const SETS_FDE: SetSpec[] = [
+  {
+    file: '2026上半年-智创中心FDE评测.md',
+    bankName: '智创中心2026·伴随式研发人员评测·FDE笔试',
+    year: '2026', term: 'h1', termLabel: '上半年',
+    questionTags: ['智创中心', 'FDE', '伴随式研发', '评测笔试', '2026'],
+    subject: '智创中心·伴随式研发评测',
+  },
+];
 
-const BANK_TAGS = (s: SetSpec) => [...s.questionTags, '回忆版·待核实'];
+const BANK_DESC = (s: SetSpec) =>
+  SETS_FDE.includes(s)
+    ? `官方含答案版（V2.0-1021）doc转md入库：判断10题（编码A=√/B=×）+单选10题，答案与简析为官方口径。简答/案例2道主观题不入库、人工留档。`
+    : `TASK-020 真题入库。来源：GitHub YoungHong1992/ruankao-senior-architecture-designer 清洗版（回忆版）。官方不公布标准答案，答案需人工核实后方可进正式卷/押题。`;
+
+const BANK_TAGS = (s: SetSpec) => (SETS_FDE.includes(s) ? s.questionTags : [...s.questionTags, '回忆版·待核实']);
 
 /* ---------- 解析 ---------- */
 interface RawQuestion {
@@ -240,7 +260,7 @@ async function main() {
 
   let totalImported = 0, totalSkipped = 0, totalInvalid = 0;
 
-  for (const set of SETS) {
+  for (const set of [...SETS, ...SETS_FDE]) {
     const mdPath = join(SOURCE_DIR, set.file);
     console.log(`\n===== ${set.bankName} =====`);
     if (!existsSync(mdPath)) {
@@ -256,7 +276,7 @@ async function main() {
     if (!bank) {
       bank = await ds.getRepository(QuestionBank).save(ds.getRepository(QuestionBank).create({
         name: set.bankName,
-        subject: '系统架构设计师',
+        subject: set.subject || '系统架构设计师',
         description: BANK_DESC(set),
         visibility: 'private', // 私有：仅个人备考使用，不共享/不发布
         ownerId: admin.id,

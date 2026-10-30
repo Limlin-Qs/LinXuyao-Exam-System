@@ -13,7 +13,7 @@
     </div>
 
     <div class="card">
-      <div v-if="!items.length" class="text-muted" style="text-align:center;padding:30px">暂无错题，继续保持！</div>
+      <EmptyState v-if="!items.length" description="还没有错题" action-text="去练习" @action="$router.push('/practice')" />
       <div v-for="w in items" :key="w.id" class="wrong-item">
         <div class="between">
           <div class="flex gap">
@@ -66,6 +66,7 @@
 import { onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import EmptyState from '../components/EmptyState.vue';
 
 const items = ref<any[]>([]);
 const total = ref(0);

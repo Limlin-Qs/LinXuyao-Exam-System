@@ -4,7 +4,10 @@
       <!-- 需求3：练习记录（复用 /practice/history + /practice/sessions/:id，按用户隔离） -->
       <el-tab-pane label="练习记录" name="records">
         <div class="card">
-          <el-table :data="records" empty-text="还没有练习记录，去练几道吧" @row-click="(row: any) => openRecord(row)" style="cursor:pointer">
+          <DataTable :data="records" :highlight-cols="['accuracy']" @row-click="(row: any) => openRecord(row)" style="cursor:pointer">
+            <template #empty>
+              <EmptyState description="暂无回看记录" action-text="去练习" @action="$router.push('/practice')" />
+            </template>
             <el-table-column prop="bankName" label="题库" min-width="160" />
             <el-table-column label="练习类型" width="120">
               <template #default="{ row }">{{ modeName(row.mode) }}</template>
@@ -12,12 +15,12 @@
             <el-table-column label="题数" width="90">
               <template #default="{ row }">{{ row.correctCount }} / {{ row.totalCount }} 对</template>
             </el-table-column>
-            <el-table-column label="正确率" width="100">
+            <el-table-column label="正确率" width="100" prop="accuracy" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
               <template #default="{ row }">
                 <el-tag size="small" :type="rateTag(row)">{{ row.totalCount ? Math.round((row.correctCount / row.totalCount) * 100) : 0 }}%</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="用时" width="100">
+            <el-table-column label="用时" width="100" prop="usedSeconds" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
               <template #default="{ row }">{{ formatTime(row.usedSeconds) }}</template>
             </el-table-column>
             <el-table-column label="时间" width="170">
@@ -28,7 +31,7 @@
                 <el-button size="small" type="primary" plain @click.stop="openRecord(row)">逐题回看</el-button>
               </template>
             </el-table-column>
-          </el-table>
+          </DataTable>
           <div class="text-muted mt" style="font-size:12px">仅显示你本人的练习记录（服务端按用户隔离），最多保留最近 50 场。</div>
         </div>
       </el-tab-pane>
@@ -128,6 +131,8 @@ import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import api from '../api';
 import AnswerFeedback from '../components/AnswerFeedback.vue';
+import DataTable, { TRI_SORT_ORDERS } from '../components/DataTable.vue';
+import EmptyState from '../components/EmptyState.vue';
 
 const route = useRoute();
 // #8 首页「待回看」直达：/lookback?tab=uncertain 激活待回看标签页（同页 query 变化也要响应）
@@ -149,7 +154,9 @@ const formatDate = (d: any) => (d ? String(d).replace('T', ' ').slice(0, 16) : '
 const formatTime = (sec: number) => `${Math.floor((sec || 0) / 60)}分${(sec || 0) % 60}秒`;
 
 async function loadRecords() {
-  records.value = await api.get('/practice/history');
+  const r = await api.get('/practice/history');
+  // accuracy 为排序/高亮用的派生字段（totalCount 为 0 记 NaN → 排最后、不参与高亮）
+  records.value = r.map((x: any) => ({ ...x, accuracy: x.totalCount ? x.correctCount / x.totalCount : NaN }));
 }
 async function openRecord(row: any) {
   const r = await api.get(`/practice/sessions/${row.id}`);

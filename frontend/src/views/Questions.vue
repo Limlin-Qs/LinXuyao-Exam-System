@@ -55,8 +55,11 @@
     </div>
 
     <div class="card">
-      <el-table :data="items" empty-text="暂无题目" @selection-change="(s: any[]) => (selection = s)">
+      <el-skeleton v-if="loading && !items.length" :rows="3" animated />
+      <DataTable v-else :data="items" @selection-change="(s: any[]) => (selection = s)">
+        <template #empty><span class="text-muted">暂无题目</span></template>
         <el-table-column type="selection" width="42" :selectable="(row: any) => !row.verifiedAt" />
+        <el-table-column prop="id" label="ID" width="70" sortable="custom" :sort-orders="TRI_SORT_ORDERS" />
         <el-table-column label="题型" width="70">
           <template #default="{ row }"><el-tag size="small" :type="typeTag(row.type)">{{ typeName(row.type) }}</el-tag></template>
         </el-table-column>
@@ -66,7 +69,7 @@
             <div><span v-for="t in row.tags" :key="t" class="tag-tip">{{ t }}</span></div>
           </template>
         </el-table-column>
-        <el-table-column label="难度" width="110">
+        <el-table-column label="难度" width="110" prop="difficulty" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
           <template #default="{ row }"><el-rate :model-value="row.difficulty" disabled size="small" /></template>
         </el-table-column>
         <el-table-column label="状态" width="120">
@@ -92,7 +95,7 @@
             </el-popconfirm>
           </template>
         </el-table-column>
-      </el-table>
+      </DataTable>
       <div class="flex" style="justify-content:flex-end;margin-top:12px">
         <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="total, prev, pager, next" @current-change="load" />
       </div>
@@ -220,12 +223,14 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import DataTable, { TRI_SORT_ORDERS } from '../components/DataTable.vue';
 
 const route = useRoute();
 const bankId = Number(route.params.id);
 const bankName = ref('');
 const items = ref<any[]>([]);
 const total = ref(0);
+const loading = ref(false);
 const page = ref(1);
 const pageSize = 20;
 const filters = reactive<any>({ type: '' });
@@ -341,17 +346,22 @@ const answerPlaceholder = computed(() => ({ single: '如：A', multiple: '如：
 const isCorrectOption = (q: any, key: string) => String(q.answer || '').split(/[,，]/).map(s => s.trim().toUpperCase()).includes(key);
 
 async function load() {
-  const params: any = { page: page.value, pageSize, type: filters.type || undefined };
-  if (statusFilter.value === 'pending') { params.aiGenerated = 1; params.verified = 0; }
-  else if (statusFilter.value === 'verified') { params.aiGenerated = 1; params.verified = 1; }
-  else if (statusFilter.value === 'nonai') { params.aiGenerated = 0; }
-  else if (statusFilter.value === 'realpending') { params.source = 'real-exam'; params.verified = 0; }
-  else if (statusFilter.value === 'realverified') { params.source = 'real-exam'; params.verified = 1; }
-  else if (statusFilter.value === 'noanalysis') { params.missingAnalysis = 1; }
-  const r = await api.get(`/banks/${bankId}/questions`, { params });
-  items.value = r.items;
-  total.value = r.total;
-  loadStats();
+  loading.value = true;
+  try {
+    const params: any = { page: page.value, pageSize, type: filters.type || undefined };
+    if (statusFilter.value === 'pending') { params.aiGenerated = 1; params.verified = 0; }
+    else if (statusFilter.value === 'verified') { params.aiGenerated = 1; params.verified = 1; }
+    else if (statusFilter.value === 'nonai') { params.aiGenerated = 0; }
+    else if (statusFilter.value === 'realpending') { params.source = 'real-exam'; params.verified = 0; }
+    else if (statusFilter.value === 'realverified') { params.source = 'real-exam'; params.verified = 1; }
+    else if (statusFilter.value === 'noanalysis') { params.missingAnalysis = 1; }
+    const r = await api.get(`/banks/${bankId}/questions`, { params });
+    items.value = r.items;
+    total.value = r.total;
+    loadStats();
+  } finally {
+    loading.value = false;
+  }
 }
 
 async function loadStats() {

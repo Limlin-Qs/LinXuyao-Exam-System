@@ -55,9 +55,9 @@
 
       <div class="card">
         <div class="mb"><b>我的考试记录</b></div>
-        <el-table :data="records" empty-text="暂无考试记录">
+        <DataTable :data="records" :highlight-cols="['score']" empty-text="暂无考试记录">
           <el-table-column prop="examName" label="考试" min-width="180" />
-          <el-table-column label="得分" width="110">
+          <el-table-column label="得分" width="110" prop="score" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
             <template #default="{ row }">
               <el-tag :type="row.score >= row.passScore ? 'success' : 'danger'">{{ row.score }} / {{ row.passScore || '-' }} 通过线</el-tag>
             </template>
@@ -72,7 +72,7 @@
           <el-table-column label="类型" width="90">
             <template #default="{ row }"><el-tag v-if="row.predicted" size="small" type="warning">AI押题</el-tag></template>
           </el-table-column>
-        </el-table>
+        </DataTable>
       </div>
     </template>
 
@@ -113,6 +113,7 @@ import api from '../api';
 import { useUserStore } from '../store';
 import QuestionPlayer from './QuestionPlayer.vue';
 import AnswerFeedback from '../components/AnswerFeedback.vue';
+import DataTable, { TRI_SORT_ORDERS } from '../components/DataTable.vue';
 
 const store = useUserStore();
 const banks = ref<any[]>([]);

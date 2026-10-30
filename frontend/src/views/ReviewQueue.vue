@@ -43,11 +43,18 @@
         <el-button size="small" @click="load">刷新</el-button>
       </div>
 
-      <el-table :data="queue.items" v-loading="loading" @selection-change="(r: any[]) => (selected = r)" empty-text="暂无待审核题目">
+      <el-skeleton v-if="loading && !queue.items.length" :rows="3" animated />
+      <DataTable
+        v-else
+        :data="queue.items"
+        :text-cols="['bankName', 'type', 'source']"
+        @selection-change="(r: any[]) => (selected = r)"
+      >
+        <template #empty><EmptyState description="暂无待审核题目" /></template>
         <el-table-column type="selection" width="42" :selectable="(row: any) => !row.verifiedAt" />
-        <el-table-column prop="id" label="ID" width="64" />
-        <el-table-column prop="bankName" label="题库" min-width="140" show-overflow-tooltip />
-        <el-table-column label="题型" width="76">
+        <el-table-column prop="id" label="ID" width="64" sortable="custom" :sort-orders="TRI_SORT_ORDERS" />
+        <el-table-column prop="bankName" label="题库" min-width="140" show-overflow-tooltip sortable="custom" :sort-orders="TRI_SORT_ORDERS" />
+        <el-table-column label="题型" width="76" prop="type" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
           <template #default="{ row }">{{ typeNames[row.type] || row.type }}</template>
         </el-table-column>
         <el-table-column label="题干" min-width="260" show-overflow-tooltip>
@@ -56,7 +63,7 @@
             <el-tag v-if="row.aiGenerated" size="small" type="warning" style="margin-left:6px">AI 生成</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="来源" width="80">
+        <el-table-column label="来源" width="80" prop="source" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
           <template #default="{ row }">{{ sourceNames[row.source] || row.source }}</template>
         </el-table-column>
         <el-table-column label="AI 预审" width="120">
@@ -86,7 +93,7 @@
             <el-button v-if="!row.rejectedAt" size="small" type="danger" @click="reject(row)">打回</el-button>
           </template>
         </el-table-column>
-      </el-table>
+      </DataTable>
 
       <div class="between mt">
         <span class="text-muted" style="font-size:12px">共 {{ queue.total }} 条</span>
@@ -121,6 +128,8 @@
 import { ref, reactive, onMounted } from 'vue';
 import api from '../api';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import DataTable, { TRI_SORT_ORDERS } from '../components/DataTable.vue';
+import EmptyState from '../components/EmptyState.vue';
 
 const typeNames: Record<string, string> = { single: '单选', multiple: '多选', judge: '判断', fill: '填空', essay: '简答' };
 const sourceNames: Record<string, string> = { manual: '手工', import: '导入', 'real-exam': '真题', ai: 'AI 生成' };

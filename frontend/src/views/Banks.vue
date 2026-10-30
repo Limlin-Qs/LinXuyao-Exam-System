@@ -43,8 +43,8 @@
         </el-col>
       </el-row>
     </template>
-    <el-empty v-if="!list.length" description="暂无题库，点击右上角新建" />
-    <el-empty v-else-if="!groups.length" description="当前科目筛选下无匹配题库" />
+    <EmptyState v-if="!list.length && !q" description="暂无题库" action-text="新建题库" @action="openDialog()" />
+    <EmptyState v-else-if="!list.length || !groups.length" description="没有匹配的结果，换个关键词试试" />
 
     <el-dialog v-model="dlg" :title="form.id ? '编辑题库' : '新建题库'" width="460px">
       <el-form label-width="80px">
@@ -80,6 +80,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import EmptyState from '../components/EmptyState.vue';
 
 const list = ref<any[]>([]);
 const q = ref('');

@@ -43,8 +43,9 @@
 
     <div class="card">
       <div class="mb"><b>积分明细</b></div>
-      <el-table :data="summary.logs" empty-text="暂无积分记录：题目通过审核后自动加分">
-        <el-table-column label="变动" width="100">
+      <DataTable :data="summary.logs" :highlight-cols="['delta']" :text-cols="['createdAt']">
+        <template #empty><EmptyState description="暂无积分记录" /></template>
+        <el-table-column label="变动" width="100" prop="delta" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
           <template #default="{ row }">
             <el-tag size="small" :type="row.delta > 0 ? 'success' : 'danger'">{{ row.delta > 0 ? '+' : '' }}{{ row.delta }}</el-tag>
           </template>
@@ -55,10 +56,10 @@
             <el-tag size="small" effect="plain">{{ refName(row.refType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="时间" width="170">
+        <el-table-column label="时间" width="170" prop="createdAt" sortable="custom" :sort-orders="TRI_SORT_ORDERS">
           <template #default="{ row }">{{ String(row.createdAt).replace('T', ' ').slice(0, 19) }}</template>
         </el-table-column>
-      </el-table>
+      </DataTable>
       <div class="flex" style="justify-content:flex-end;margin-top:12px">
         <el-pagination v-model:current-page="page" :page-size="20" :total="summary.total" layout="total, prev, pager, next" @current-change="load" />
       </div>
@@ -70,6 +71,8 @@
 import { onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import DataTable, { TRI_SORT_ORDERS } from '../components/DataTable.vue';
+import EmptyState from '../components/EmptyState.vue';
 
 const summary = reactive<any>({ points: 0, total: 0, logs: [] });
 const exchangeable = ref<any[]>([]);

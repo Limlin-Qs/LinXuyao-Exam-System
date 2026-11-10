@@ -127,7 +127,7 @@ export class CasesService {
     const maxScore = this.calcMaxScore(subQuestions);
     const c = await this.cases.save(this.cases.create({
       title: dto.title, background: dto.background,
-      subject: '案例分析', knowledgeDomain: dto.knowledgeDomain || '', subType: dto.subType || '',
+      subject: '系统架构设计师', knowledgeDomain: dto.knowledgeDomain || '', subType: dto.subType || '',
       subQuestionsJson: JSON.stringify(subQuestions),
       totalTimeMinutes: dto.totalTimeMinutes || 60,
       difficulty: dto.difficulty || 3,
@@ -135,6 +135,11 @@ export class CasesService {
       source: dto.source || 'manual', aiGenerated: dto.aiGenerated ? 1 : 0, ownerId: userId,
     }));
     return { id: c.id, title: c.title, maxScore, subQuestionCount: subQuestions.length };
+  }
+
+  async summary(role: string) {
+    if (role !== 'admin') throw new ForbiddenException('仅管理员可查看专项题库汇总');
+    return { questionCount: await this.cases.countBy({ subject: '系统架构设计师' }) };
   }
 
   async list(userId: number, page: number, pageSize: number, q?: string, source?: string, verified?: string, subject?: string) {
@@ -495,6 +500,7 @@ export class CasesController {
   constructor(private svc: CasesService) {}
 
   @Post() create(@CurrentUser() u: any, @Body() dto: CreateCaseDto) { return this.svc.create(u.id, u.role, dto); }
+  @Get('summary') summary(@CurrentUser() u: any) { return this.svc.summary(u.role); }
   @Get() list(@CurrentUser() u: any, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('q') q?: string, @Query('source') source?: string, @Query('verified') verified?: string, @Query('subject') subject?: string) {
     // 手动收敛分页：避免 ParseIntPipe(optional) 在“仅传 pageSize”时报 400，并统一上限
     const p = Math.max(1, Number(page) || 1);

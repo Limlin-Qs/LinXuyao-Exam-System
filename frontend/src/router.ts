@@ -10,6 +10,8 @@ const routes = [
       { path: '', redirect: '/dashboard' },
       { path: 'dashboard', component: () => import('./views/Dashboard.vue'), meta: { title: '学习总览' } },
       { path: 'banks', component: () => import('./views/Banks.vue'), meta: { title: '题库管理' } },
+      { path: 'banks/case-questions', component: () => import('./views/CaseAdmin.vue'), meta: { title: '案例题库管理', admin: true } },
+      { path: 'banks/essay-questions', component: () => import('./views/EssayAdmin.vue'), meta: { title: '论文题库管理', admin: true } },
       { path: 'banks/:id/questions', component: () => import('./views/Questions.vue'), meta: { title: '题目管理' } },
       { path: 'banks/:id/scan', component: () => import('./views/ScanImport.vue'), meta: { title: '扫描入库' } },
       { path: 'review-queue', component: () => import('./views/ReviewQueue.vue'), meta: { title: '题目审核', admin: true } },

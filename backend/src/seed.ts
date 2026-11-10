@@ -118,7 +118,7 @@ async function main() {
         '3）故障级联：数据接入模块内存泄漏导致整个进程崩溃，所有服务不可用，恢复耗时 4 小时。',
         '公司决定进行架构演进，并考虑引入服务网格（Service Mesh）技术。',
       ].join('\n'),
-      subject: '案例分析',
+      subject: '系统架构设计师',
       knowledgeDomain: '架构设计',
       subType: '架构风格',
       subQuestionsJson: JSON.stringify([

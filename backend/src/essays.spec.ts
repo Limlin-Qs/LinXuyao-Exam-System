@@ -177,8 +177,8 @@ describe('EssaysService', () => {
     const fde = await service.listSets(adminId, 1, 10, undefined, '智创研发评测');
     expect(fde.total).toBe(1);
     expect(fde.items[0].topics[0].title).toBe('FDE论文线预留');
-    // 既有题目 subject 均为默认值「论文」，按架构师线过滤应排除它们
-    expect((await service.listSets(adminId, 1, 10, undefined, '系统架构设计师')).total).toBe(0);
+    // 未显式传 subject 的题目统一归属系统架构设计师，FDE 预留题不应混入
+    expect((await service.listSets(adminId, 1, 10, undefined, '系统架构设计师')).total).toBe(3);
     expect((await service.listSets(adminId, 1, 10)).total).toBeGreaterThanOrEqual(3);
   });
 });

@@ -45,6 +45,9 @@ export class UpdateEssayDto {
   @IsOptional() @IsString() @Length(1, 200) title?: string;
   @IsOptional() @IsString() @Length(0, 20) subject?: string;
   @IsOptional() @IsString() @Length(0, 40) setKey?: string;
+  @IsOptional() @IsString() @Length(0, 10) year?: string;
+  @IsOptional() @IsString() @Length(0, 10) session?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(50) orderIndex?: number;
   @IsOptional() @IsString() @Length(0, 8000) background?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @Length(0, 3000, { each: true }) requirements?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => OutlineItemDto) outline?: OutlineItemDto[];
@@ -132,7 +135,7 @@ export class EssaysService {
     if (!dto.requirements?.length) throw new BadRequestException('至少需要一条写作要求');
     const e = await this.essays.save(this.essays.create({
       title: dto.title,
-      subject: dto.subject || '论文',
+      subject: dto.subject || '系统架构设计师',
       setKey: dto.setKey || '',
       year: dto.year || '',
       session: dto.session || '',
@@ -149,6 +152,11 @@ export class EssaysService {
       ownerId: userId,
     }));
     return { id: e.id, title: e.title, requirementCount: dto.requirements.length };
+  }
+
+  async summary(role: string) {
+    if (role !== 'admin') throw new ForbiddenException('仅管理员可查看专项题库汇总');
+    return { questionCount: await this.essays.countBy({ subject: '系统架构设计师' }) };
   }
 
   /** 套题列表：按 setKey 分组（同一年场次多个论题共享一套） */
@@ -241,10 +249,13 @@ export class EssaysService {
       if (!dto.requirements.length) throw new BadRequestException('至少需要一条写作要求');
       e.requirementsJson = JSON.stringify(dto.requirements);
     }
-    if (dto.outline) e.outlineJson = JSON.stringify(dto.outline);
+    if (dto.outline !== undefined) e.outlineJson = JSON.stringify(dto.outline);
     if (dto.title !== undefined) e.title = dto.title;
     if (dto.subject !== undefined) e.subject = dto.subject;
     if (dto.setKey !== undefined) e.setKey = dto.setKey;
+    if (dto.year !== undefined) e.year = dto.year;
+    if (dto.session !== undefined) e.session = dto.session;
+    if (dto.orderIndex !== undefined) e.orderIndex = dto.orderIndex;
     if (dto.background !== undefined) e.background = dto.background;
     if (dto.maxScore !== undefined) e.maxScore = dto.maxScore;
     if (dto.totalTimeMinutes !== undefined) e.totalTimeMinutes = dto.totalTimeMinutes;
@@ -478,6 +489,7 @@ export class EssaysController {
   @Post() create(@CurrentUser() u: any, @Body() dto: CreateEssayDto) { return this.svc.create(u.id, u.role, dto); }
 
   // 静态路由必须声明在动态 :id 之前
+  @Get('summary') summary(@CurrentUser() u: any) { return this.svc.summary(u.role); }
   @Get('sets') listSets(@CurrentUser() u: any, @Query('page', new ParseIntPipe({ optional: true })) page?: number, @Query('pageSize', new ParseIntPipe({ optional: true })) pageSize?: number, @Query('q') q?: string, @Query('subject') subject?: string) {
     return this.svc.listSets(u.id, Math.max(1, page || 1), Math.min(50, Math.max(1, pageSize || 10)), q, subject);
   }

@@ -814,6 +814,11 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
   2. **考试线由题库科目派生**：侧边栏「我的考试」切换器移除，菜单按 `bank.subject ∈ EXAM_LINES` 自动适配；案例分析对 FDE 线放开（FDE 主观题在该模块）；待回看恒为跨库全局口径；
   3. **总览/备考联动**：/stats/dashboard、/stats/domains 支持 `bankId` 过滤（新增 GET /stats/bank-cards 卡片聚合）；练习页预填+反向同步当前题库；组卷表单预填；
   4. **双产品线分支**：`main`=商业化线（默认），`innovation`=公司创新项目提报线，见 `docs/BRANCHING.md`。
+- **修订（同日晚，层级倒正）**：选择层级从题库上提为**岗位**（岗位资格 → 题库=一套试题）。
+  学习总览改为按岗位分组：岗位组头为选择层级（点选/再点取消），组内卡片为该岗位各套试题的进度（保留所有者重命名）；
+  统计口径随之从单库 `bankId` 扩展为岗位 `subject`（dashboard/domains，单库参数保留）；练习/组卷预填规则改为「当前岗位仅一套可见试题时预填」；
+  FDE 数据矫正：bank9 name/subject 对调（name=智创研发评测、subject=前线部署工程师（FDE）），case_questions 2 题 subject 同步，
+  `EXAM_LINES` 与菜单中的「智创研发评测」更名「前线部署工程师（FDE）」。注意：历史脚本 import-fde-subjective.ts 仍写旧 subject，重复执行会按新 subject 重复插入，勿再跑（如需重导入先改脚本 SUBJECT 常量）。
 
 
 ## 9. 考试前明确不做

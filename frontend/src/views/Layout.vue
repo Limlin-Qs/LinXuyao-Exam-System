@@ -46,8 +46,8 @@ const groups: { title: string; items: MenuItem[] }[] = [
     title: '备考',
     items: [
       { path: '/practice', title: '智能练习', icon: 'EditPen' },
-      // 案例分析：架构师线有案例真题，FDE 线的主观题（简答+场景题）也入在案例分析模块；论文训练仅架构师线
-      { path: '/case', title: '案例分析', icon: 'Document', exams: ['系统架构设计师', '智创研发评测'] },
+      // 案例分析：架构师线有案例真题，FDE 岗位的主观题（简答+场景题）也入在案例分析模块；论文训练仅架构师线
+      { path: '/case', title: '案例分析', icon: 'Document', exams: ['系统架构设计师', '前线部署工程师（FDE）'] },
       { path: '/essay', title: '论文训练', icon: 'Notebook', exams: ['系统架构设计师'] },
       { path: '/cards', title: '决策训练', icon: 'Postcard' },
       { path: '/exams', title: '模拟考试', icon: 'Timer' },

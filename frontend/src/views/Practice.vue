@@ -131,8 +131,11 @@ async function aiExplain(it: any) {
 }
 onMounted(async () => {
   banks.value = await api.get('/banks');
-  // 全局当前题库（学习总览卡片选择）预填；记忆库已不可见时不预填
-  if (store.currentBank && banks.value.some(b => b.id === store.currentBank!.id)) cfg.bankId = store.currentBank.id;
+  // 当前岗位（学习总览选择）下仅一套可见试题时预填；多套/不可见时不预填，由用户选卷
+  if (store.currentPost) {
+    const inPost = banks.value.filter((b: any) => (b.subject || '').trim() === store.currentPost);
+    if (inPost.length === 1) cfg.bankId = inPost[0].id;
+  }
   try { domains.value = (await api.get('/stats/domains')).domains || []; } catch { domains.value = []; }
   // 从仪表盘“练此域”跳转而来时预填知识域
   if (typeof route.query.domain === 'string' && route.query.domain) {
@@ -141,10 +144,10 @@ onMounted(async () => {
   }
 });
 
-/** 练习页改选库时反向同步全局（学习总览/组卷跟随），保持「当前题库」单一口径 */
+/** 练习页改选试卷时反向同步全局岗位（学习总览/组卷跟随），保持「当前岗位」单一口径 */
 function onBankChange(id: number) {
   const bank = banks.value.find(b => b.id === id);
-  if (bank) store.setCurrentBank(bank);
+  if (bank) store.setCurrentPost((bank.subject || '').trim() || null);
 }
 </script>
 

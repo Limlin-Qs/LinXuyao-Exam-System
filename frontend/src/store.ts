@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia';
 import api from './api';
 
-/** 「我的考试」考试线固定三选一（TASK-023 最小批）：考试线增减是低频事件，直接改代码 */
-export const EXAM_LINES = ['系统架构设计师', '智创研发评测', '软件设计师'] as const;
+/** 岗位资格线固定三选一：岗位线增减是低频事件，直接改代码（「智创研发评测」是 FDE 岗位的试题名，不是岗位） */
+export const EXAM_LINES = ['系统架构设计师', '前线部署工程师（FDE）', '软件设计师'] as const;
 export type ExamLine = (typeof EXAM_LINES)[number];
 export const DEFAULT_EXAM: ExamLine = '系统架构设计师';
 const EXAM_KEY = 'lxy_current_exam';
@@ -12,17 +12,15 @@ function readCurrentExam(): ExamLine {
   return (EXAM_LINES as readonly string[]).includes(saved) ? (saved as ExamLine) : DEFAULT_EXAM;
 }
 
-/** 当前题库（学习总览卡片选择）：总览统计与备考功能（练习/组卷）跟随所选题库 */
-export interface CurrentBank { id: number; name: string; subject: string; ownerId: number }
-const BANK_KEY = 'lxy_current_bank';
+/**
+ * 当前备考岗位（学习总览按岗位分组选择）：层级为 岗位 → 题库（每库=一套试题）。
+ * 总览统计按岗位口径；练习/组卷预填该岗位下唯一可见题库（多套时不预填，由用户选卷）。
+ */
+const POST_KEY = 'lxy_current_post';
 
-function readCurrentBank(): CurrentBank | null {
-  try {
-    const b = JSON.parse(localStorage.getItem(BANK_KEY) || 'null');
-    return b && Number.isInteger(b.id) && typeof b.name === 'string' && typeof b.subject === 'string'
-      ? { id: b.id, name: b.name, subject: b.subject, ownerId: Number.isInteger(b.ownerId) ? b.ownerId : 0 }
-      : null;
-  } catch { return null; }
+function readCurrentPost(): string | null {
+  const saved = (localStorage.getItem(POST_KEY) || '').trim();
+  return saved ? saved.slice(0, 50) : null;
 }
 
 export const useUserStore = defineStore('user', {
@@ -30,7 +28,7 @@ export const useUserStore = defineStore('user', {
     token: localStorage.getItem('lxy_token') || '',
     user: JSON.parse(localStorage.getItem('lxy_user') || 'null'),
     currentExam: readCurrentExam(),
-    currentBank: readCurrentBank(),
+    currentPost: readCurrentPost(),
   }),
   getters: {
     isLogin: (s) => !!s.token,
@@ -63,18 +61,15 @@ export const useUserStore = defineStore('user', {
       localStorage.setItem(EXAM_KEY, exam);
     },
     /**
-     * 选择当前题库（学习总览卡片）：全局生效（localStorage 记忆）。
-     * 考试线随题库科目派生（侧边栏切换器已移除）：科目是合法考试线时同步切换，
-     * 否则保持原线（未分类/自定义科目不扰动菜单过滤）。传 null 清除选择（回全局口径）。
+     * 选择当前备考岗位（学习总览岗位分组）：全局生效（localStorage 记忆）。
+     * 考试线随岗位派生：岗位名是合法考试线时同步切换；传 null 清除选择（回全局口径）。
      */
-    setCurrentBank(bank: { id: number; name: string; subject?: string | null; ownerId?: number } | null) {
-      this.currentBank = bank
-        ? { id: bank.id, name: bank.name, subject: (bank.subject || '').trim(), ownerId: bank.ownerId ?? 0 }
-        : null;
-      if (this.currentBank) localStorage.setItem(BANK_KEY, JSON.stringify(this.currentBank));
-      else localStorage.removeItem(BANK_KEY);
-      const subject = this.currentBank?.subject || '';
-      if (subject && (EXAM_LINES as readonly string[]).includes(subject)) this.setCurrentExam(subject as ExamLine);
+    setCurrentPost(subject: string | null) {
+      const post = subject ? subject.trim().slice(0, 50) : '';
+      this.currentPost = post || null;
+      if (this.currentPost) localStorage.setItem(POST_KEY, this.currentPost);
+      else localStorage.removeItem(POST_KEY);
+      if (post && (EXAM_LINES as readonly string[]).includes(post)) this.setCurrentExam(post as ExamLine);
     },
   },
 });

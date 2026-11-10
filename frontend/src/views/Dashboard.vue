@@ -80,15 +80,15 @@
           <span class="text-muted" style="font-size:12px;margin-left:10px">遗漏统计来自你的案例自评，不与客观题正确率混算</span>
         </div>
         <div class="flex gap">
-          <el-button size="small" @click="$router.push({ path: '/case', query: { view: 'history' } })">作答记录</el-button>
-          <el-button size="small" type="warning" @click="$router.push({ path: '/case', query: { view: 'mistakes' } })">案例错因本</el-button>
+          <el-button size="small" @click="$router.push({ path: '/practice', query: { kind: 'case', view: 'history' } })">作答记录</el-button>
+          <el-button size="small" type="warning" @click="$router.push({ path: '/practice', query: { kind: 'case', view: 'mistakes' } })">案例错因本</el-button>
         </div>
       </div>
       <div class="flex gap case-review-row">
         <div class="case-review-count">
           <span class="text-muted">待复盘</span>
           <b>{{ caseSummary.pendingReview }}</b>
-          <el-button v-if="caseSummary.pendingReview > 0" type="primary" link @click="$router.push({ path: '/case', query: { view: 'history', status: 'submitted' } })">立即处理</el-button>
+          <el-button v-if="caseSummary.pendingReview > 0" type="primary" link @click="$router.push({ path: '/practice', query: { kind: 'case', view: 'history', status: 'submitted' } })">立即处理</el-button>
         </div>
         <div style="flex:1">
           <div class="text-muted mb">高频遗漏类型</div>
@@ -238,9 +238,9 @@ const postGroups = computed(() => {
 async function loadCards() {
   cardsLoading.value = true;
   try { bankCards.value = await api.get('/stats/bank-cards'); } finally { cardsLoading.value = false; }
-  // 记忆中的岗位已无可见题库（被删/失权）时清除选择，回全局口径
+  // 架构师岗位含案例/论文专项题库，即使没有普通题库也保留其岗位选择
   const cur = store.currentPost;
-  if (cur && !postGroups.value.some(g => g.post === cur)) store.setCurrentPost(null);
+  if (cur && cur !== '系统架构设计师' && !postGroups.value.some(g => g.post === cur)) store.setCurrentPost(null);
 }
 
 async function load() {

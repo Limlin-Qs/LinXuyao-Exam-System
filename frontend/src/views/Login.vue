@@ -1,7 +1,7 @@
 <template>
   <div class="login-wrap">
     <div class="login-box card">
-      <div class="login-logo">🎓 琳煦垚考试测评系统</div>
+      <div class="login-logo">🎓 {{ APP_NAME }}系统</div>
       <div class="login-sub">短期提分 · 智能复习 · AI 预测押题</div>
       <el-tabs v-model="tab" stretch>
         <el-tab-pane label="登录" name="login">
@@ -29,7 +29,7 @@
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { useUserStore } from '../store';
+import { useUserStore, APP_NAME } from '../store';
 
 const router = useRouter();
 const store = useUserStore();

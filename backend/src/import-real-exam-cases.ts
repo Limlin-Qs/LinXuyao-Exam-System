@@ -224,12 +224,12 @@ async function main() {
     for (const c of cases) {
       const title = `${c.yearLabel} · 试题${c.order}${c.subtitle ? '：' + c.subtitle : ''}`;
       if (!c.subs.length) { invalid++; console.warn(`  ! ${title} 丢弃：未解析出子问题`); continue; }
-      const existing = await ds.getRepository(CaseQuestion).findOneBy({ title, subject: '案例分析' });
+      const existing = await ds.getRepository(CaseQuestion).findOneBy({ title, subject: '系统架构设计师' });
       if (existing) { skipped++; continue; }
       await ds.getRepository(CaseQuestion).save(ds.getRepository(CaseQuestion).create({
         title,
         background: c.background || '（原题无说明文字）',
-        subject: '案例分析',
+        subject: '系统架构设计师',
         knowledgeDomain: '',
         subType: '',
         subQuestionsJson: JSON.stringify(c.subs),
@@ -251,7 +251,7 @@ async function main() {
 
   console.log('\n===== 总计 =====');
   console.log(`新增 ${totalImported}，跳过(已存在) ${totalSkipped}，丢弃(无效) ${totalInvalid}`);
-  const total = await ds.getRepository(CaseQuestion).countBy({ subject: '案例分析', source: REAL_EXAM_SOURCE });
+  const total = await ds.getRepository(CaseQuestion).countBy({ subject: '系统架构设计师', source: REAL_EXAM_SOURCE });
   console.log(`案例题库现有真题·待核实 ${total} 道`);
 
   await ds.destroy();

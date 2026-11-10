@@ -158,7 +158,7 @@ async function main() {
       if (existing) { skipped++; continue; }
       await ds.getRepository(EssayQuestion).save(ds.getRepository(EssayQuestion).create({
         title: e.title,
-        subject: '论文',
+        subject: '系统架构设计师',
         setKey: set.setKey,
         year: String(set.year),
         session: 'h2',
@@ -184,7 +184,7 @@ async function main() {
 
   console.log('\n===== 总计 =====');
   console.log(`新增 ${totalImported}，跳过(已存在) ${totalSkipped}，丢弃(无效) ${totalInvalid}`);
-  const total = await ds.getRepository(EssayQuestion).countBy({ subject: '论文', source: REAL_EXAM_SOURCE });
+  const total = await ds.getRepository(EssayQuestion).countBy({ subject: '系统架构设计师', source: REAL_EXAM_SOURCE });
   console.log(`论文题库现有真题·待核实 ${total} 个论题`);
 
   await ds.destroy();

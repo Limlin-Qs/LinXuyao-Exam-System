@@ -3,14 +3,15 @@ import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { DataSource } from 'typeorm';
 import { CreateStudyPosts20261110140000 } from './migrations/20261110140000-CreateStudyPosts';
+import { AssignArchitectSpecialSubjects20261110150000 } from './migrations/20261110150000-AssignArchitectSpecialSubjects';
 
-/** 本地 SQLite 结构升级入口；生产 PostgreSQL 数据源启用后复用同一迁移类 */
+/** 本地 SQLite 结构与归属升级入口 */
 async function main() {
   const database = process.env.DB_FILE || 'data/exam.sqlite';
   mkdirSync(dirname(database), { recursive: true });
   const ds = new DataSource({
     type: 'better-sqlite3', database,
-    migrations: [CreateStudyPosts20261110140000],
+    migrations: [CreateStudyPosts20261110140000, AssignArchitectSpecialSubjects20261110150000],
   });
   await ds.initialize();
   try {

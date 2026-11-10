@@ -41,10 +41,26 @@
             </div>
           </div>
         </el-col>
+        <el-col v-if="g.subject === ARCHITECT_POST && showCaseBank" key="case-special" :span="8" style="margin-bottom:14px">
+          <div class="card bank-card special-card">
+            <div class="between"><b style="font-size:15px">案例分析</b><el-tag size="small" type="warning">专项题库</el-tag></div>
+            <div class="text-muted mt" style="min-height:38px">系统架构设计师 · 案例背景、子问题与参考得分点</div>
+            <div class="flex gap mt"><el-tag type="warning" effect="plain">{{ specialSummary.caseCount }} 道案例题</el-tag><el-tag effect="plain">独立快照历史</el-tag></div>
+            <div class="flex gap mt" style="justify-content:flex-end"><el-button size="small" type="primary" @click="$router.push('/banks/case-questions')">内容管理</el-button></div>
+          </div>
+        </el-col>
+        <el-col v-if="g.subject === ARCHITECT_POST && showEssayBank" key="essay-special" :span="8" style="margin-bottom:14px">
+          <div class="card bank-card special-card">
+            <div class="between"><b style="font-size:15px">论文</b><el-tag size="small" type="warning">专项题库</el-tag></div>
+            <div class="text-muted mt" style="min-height:38px">系统架构设计师 · 论题、写作要求与参考提纲</div>
+            <div class="flex gap mt"><el-tag type="warning" effect="plain">{{ specialSummary.essayCount }} 个论题</el-tag><el-tag effect="plain">独立版本历史</el-tag></div>
+            <div class="flex gap mt" style="justify-content:flex-end"><el-button size="small" type="primary" @click="$router.push('/banks/essay-questions')">内容管理</el-button></div>
+          </div>
+        </el-col>
       </el-row>
     </template>
-    <EmptyState v-if="!list.length && !q" description="暂无题库" action-text="新建题库" @action="openDialog()" />
-    <EmptyState v-else-if="!list.length || !groups.length" description="没有匹配的结果，换个关键词试试" />
+    <EmptyState v-if="!groups.length && !q" description="暂无题库" action-text="新建题库" @action="openDialog()" />
+    <EmptyState v-else-if="!groups.length" description="没有匹配的结果，换个关键词试试" />
 
     <el-dialog v-model="dlg" :title="form.id ? '编辑题库' : '新建题库'" width="460px">
       <el-form label-width="80px">
@@ -81,15 +97,25 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import api from '../api';
 import EmptyState from '../components/EmptyState.vue';
+import { useUserStore } from '../store';
 
+const ARCHITECT_POST = '系统架构设计师';
+const store = useUserStore();
 const list = ref<any[]>([]);
 const q = ref('');
 const dlg = ref(false);
 const form = reactive<any>({ id: 0, name: '', subject: '', description: '', tags: [], visibility: 'private', exchangePoints: 0 });
 const subjectFilter = ref('');
+const specialSummary = reactive({ caseCount: 0, essayCount: 0 });
+const matchesSpecial = (name: string) => !q.value.trim() || `${ARCHITECT_POST}${name}`.includes(q.value.trim());
+const showCaseBank = computed(() => store.isAdmin && (!subjectFilter.value || subjectFilter.value === ARCHITECT_POST) && matchesSpecial('案例分析'));
+const showEssayBank = computed(() => store.isAdmin && (!subjectFilter.value || subjectFilter.value === ARCHITECT_POST) && matchesSpecial('论文'));
 
-// 科目选项：当前列表去重（空科目不进选项）
-const subjectOptions = computed(() => [...new Set(list.value.map(b => (b.subject || '').trim()).filter(Boolean))]);
+// 科目选项：普通题库去重；管理员始终可按系统架构设计师筛选专项题库
+const subjectOptions = computed(() => [...new Set([
+  ...list.value.map(b => (b.subject || '').trim()).filter(Boolean),
+  ...(store.isAdmin ? [ARCHITECT_POST] : []),
+])]);
 
 // 按科目分组：组间按组内最新 updatedAt 倒序（最活跃在前），组内沿用接口的 updatedAt 倒序；空科目归「未分类」恒排最后
 const groups = computed(() => {
@@ -106,6 +132,15 @@ const groups = computed(() => {
     totalQuestions: items.reduce((s, b) => s + (Number(b.questionCount) || 0), 0),
     latest: Math.max(...items.map(b => new Date(b.updatedAt || 0).getTime() || 0)),
   }));
+  let architect = gs.find(g => g.subject === ARCHITECT_POST);
+  if (!architect && (showCaseBank.value || showEssayBank.value)) {
+    architect = { subject: ARCHITECT_POST, items: [], count: 0, totalQuestions: 0, latest: 0 };
+    gs.push(architect);
+  }
+  if (architect) {
+    architect.count += Number(showCaseBank.value) + Number(showEssayBank.value);
+    architect.totalQuestions += (showCaseBank.value ? specialSummary.caseCount : 0) + (showEssayBank.value ? specialSummary.essayCount : 0);
+  }
   gs.sort((a, b) => {
     if (a.subject === '未分类') return 1;
     if (b.subject === '未分类') return -1;
@@ -116,6 +151,11 @@ const groups = computed(() => {
 
 async function load() {
   list.value = await api.get('/banks', { params: { q: q.value || undefined } });
+}
+async function loadSpecialSummary() {
+  const [cases, essays] = await Promise.all([api.get('/cases/summary'), api.get('/essays/summary')]);
+  specialSummary.caseCount = cases.questionCount;
+  specialSummary.essayCount = essays.questionCount;
 }
 function openDialog(b?: any) {
   Object.assign(form, b
@@ -136,11 +176,15 @@ async function del(b: any) {
   ElMessage.success('已删除');
   load();
 }
-onMounted(load);
+onMounted(() => {
+  load();
+  if (store.isAdmin) loadSpecialSummary();
+});
 </script>
 
 <style scoped>
 .bank-group-head { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .bank-group-head b { font-size: 15px; }
 .bank-group-meta { font-size: 12px; color: var(--el-text-color-secondary); }
+.special-card { border-style: dashed; background: var(--el-color-warning-light-9); }
 </style>

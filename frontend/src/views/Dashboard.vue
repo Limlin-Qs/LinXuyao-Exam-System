@@ -1,17 +1,22 @@
 <template>
   <div class="page">
-    <!-- 备考岗位选择：层级 = 岗位 → 题库（每库一套试题）。点岗位组头切换总览口径与考试线；组内卡片展示每套试题进度 -->
+    <!-- 备考岗位清单按账号保存；删除只移除入口，不删除题库或历史 -->
     <div class="card" style="margin-bottom:14px">
       <div class="between mb">
-        <b>备考岗位</b>
-        <span class="text-muted" style="font-size:12px">点击岗位切换总览口径；再点一次取消选择（回全局）。考试线随岗位自动适配</span>
+        <div>
+          <b>备考岗位</b>
+          <span class="text-muted" style="font-size:12px;margin-left:10px">岗位与当前账号绑定，点击岗位可切换统计口径</span>
+        </div>
+        <el-button type="primary" @click="openAdd">添加岗位</el-button>
       </div>
-      <EmptyState v-if="!cardsLoading && !bankCards.length" description="暂无可用题库" action-text="去新建题库" @action="$router.push('/banks')" />
-      <div v-for="g in postGroups" :key="g.post" class="post-group">
+      <EmptyState v-if="!cardsLoading && !store.studyPostsLoading && !postGroups.length" description="还没有备考岗位，添加后可持续练习同一岗位" action-text="添加岗位" @action="openAdd" />
+      <div v-for="g in postGroups" :key="g.id" class="post-group">
         <div class="post-head" :class="{ active: store.currentPost === g.post }" @click="selectPost(g.post)">
           <span class="post-name">{{ g.post }}</span>
           <span class="text-muted" style="font-size:12px">{{ g.banks.length }} 套试题</span>
+          <el-button class="post-remove" type="danger" link :loading="removingId === g.id" @click.stop="removePost(g)">移除</el-button>
         </div>
+        <div v-if="!g.banks.length" class="post-empty">该岗位暂无普通题库，可前往题库管理创建或解锁。</div>
         <div class="bank-cards">
           <div v-for="c in g.banks" :key="c.id" class="bank-card" :title="c.name">
             <div class="bank-card-head">
@@ -27,8 +32,24 @@
             </div>
           </div>
         </div>
+        <div v-if="g.post === ARCHITECT_POST" class="special-links">
+          <span class="text-muted">专项题库：</span>
+          <el-button link type="primary" @click="$router.push({ path: '/practice', query: { kind: 'case' } })">案例分析</el-button>
+          <el-button link type="primary" @click="$router.push({ path: '/practice', query: { kind: 'essay' } })">论文</el-button>
+        </div>
       </div>
     </div>
+
+    <el-dialog v-model="addDlg" title="添加备考岗位" width="460px" @closed="newPost = ''">
+      <el-select v-model="newPost" style="width:100%" filterable allow-create default-first-option placeholder="选择或输入岗位名称" @keyup.enter="addPost">
+        <el-option v-for="post in postOptions" :key="post" :label="post" :value="post" />
+      </el-select>
+      <div class="text-muted" style="font-size:12px;margin-top:8px">可从已有岗位选择，也可输入自定义岗位；同一岗位重复添加不会生成重复项。</div>
+      <template #footer>
+        <el-button @click="addDlg = false">取消</el-button>
+        <el-button type="primary" :loading="adding" @click="addPost">添加</el-button>
+      </template>
+    </el-dialog>
 
     <div class="flex gap" style="margin-bottom:14px">
       <div class="stat-card" style="background:linear-gradient(135deg,#409eff,#36a3f7);flex:1">
@@ -203,12 +224,13 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { EditPen } from '@element-plus/icons-vue';
 import api from '../api';
-import { useUserStore } from '../store';
+import { EXAM_LINES, useUserStore } from '../store';
 import EmptyState from '../components/EmptyState.vue';
 
+const ARCHITECT_POST = '系统架构设计师';
 const store = useUserStore();
 const s = reactive({ practiceSessions: 0, correctRate: 0, dueCount: 0, avgExamScore: 0, banks: 0, questions: 0, masteredCount: 0, uncertainCount: 0, uncertainDue: 0, recent: [] as any[] });
 const d = reactive({ domains: [] as any[], trend: [] as any[], totals: null as any });
@@ -220,27 +242,21 @@ const rateColor = (r: number | null) => (r == null ? '#c0c4cc' : r < 60 ? '#f56c
 const canRename = (c: any) => store.isAdmin || store.user?.id === c.ownerId;
 const fmtTime = (t: string) => String(t).slice(5, 16).replace('T', ' ');
 
-// 岗位分组：组间按组内最近学习时间倒序（最近在学的岗位在前），空科目归「未分类」
-const postGroups = computed(() => {
-  const map = new Map<string, any[]>();
-  for (const c of bankCards.value) {
-    const post = (c.subject || '').trim() || '未分类';
-    if (!map.has(post)) map.set(post, []);
-    map.get(post)!.push(c);
-  }
-  return [...map.entries()].map(([post, banks]) => ({
-    post,
-    banks,
-    lastAt: banks.reduce((m, b) => (b.lastStudiedAt && b.lastStudiedAt > m ? b.lastStudiedAt : m), ''),
-  })).sort((a, b) => (b.lastAt || '').localeCompare(a.lastAt || ''));
+// 以账号已添加的岗位为主集合；没有普通题库或专项内容的岗位也保留入口
+const postGroups = computed(() => store.studyPosts.map(item => ({
+  id: item.id,
+  post: item.subject,
+  banks: bankCards.value.filter(card => (card.subject || '').trim() === item.subject),
+})));
+const postOptions = computed(() => {
+  const values = new Set<string>(EXAM_LINES);
+  bankCards.value.forEach(card => { const subject = (card.subject || '').trim(); if (subject) values.add(subject); });
+  return [...values].filter(post => !store.studyPosts.some(item => item.subject === post));
 });
 
 async function loadCards() {
   cardsLoading.value = true;
   try { bankCards.value = await api.get('/stats/bank-cards'); } finally { cardsLoading.value = false; }
-  // 架构师岗位含案例/论文专项题库，即使没有普通题库也保留其岗位选择
-  const cur = store.currentPost;
-  if (cur && cur !== '系统架构设计师' && !postGroups.value.some(g => g.post === cur)) store.setCurrentPost(null);
 }
 
 async function load() {
@@ -250,10 +266,38 @@ async function load() {
   try { Object.assign(caseSummary, await api.get('/cases/mistakes/summary')); } catch { /* 案例统计失败不阻塞仪表盘 */ }
 }
 
-/** 选择当前岗位（再点同岗位取消，回全局）：总览按岗位口径刷新，考试线随岗位派生 */
 function selectPost(post: string) {
   store.setCurrentPost(store.currentPost === post ? null : post);
   load();
+}
+
+const addDlg = ref(false);
+const newPost = ref('');
+const adding = ref(false);
+const removingId = ref(0);
+function openAdd() { addDlg.value = true; }
+async function addPost() {
+  const subject = newPost.value.trim();
+  if (!subject) return ElMessage.warning('请选择或输入岗位名称');
+  if (subject.length > 50) return ElMessage.warning('岗位名称不能超过 50 个字符');
+  adding.value = true;
+  try {
+    await store.addStudyPost(subject);
+    addDlg.value = false;
+    ElMessage.success('已添加备考岗位');
+    await load();
+  } finally { adding.value = false; }
+}
+async function removePost(group: { id: number; post: string }) {
+  try {
+    await ElMessageBox.confirm(`确定移除“${group.post}”吗？只会删除该账号的备考入口，不会删除题库、论文、案例或历史记录。`, '移除备考岗位', { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' });
+  } catch { return; }
+  removingId.value = group.id;
+  try {
+    await store.removeStudyPost(group.id);
+    ElMessage.success('已移除备考岗位，历史记录未受影响');
+    await load();
+  } finally { removingId.value = 0; }
 }
 
 const renameDlg = ref(false);
@@ -278,7 +322,7 @@ async function doRename() {
 }
 
 onMounted(async () => {
-  await loadCards();
+  await Promise.all([loadCards(), store.loadStudyPosts()]);
   await load();
 });
 </script>
@@ -290,6 +334,9 @@ onMounted(async () => {
 .post-head:hover { background: var(--el-fill-color-light); }
 .post-head.active { border-left-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .post-name { font-size: 15px; font-weight: 600; }
+.post-remove { margin-left: auto; }
+.post-empty { padding: 4px 12px 10px; color: var(--el-text-color-secondary); font-size: 13px; }
+.special-links { display: flex; align-items: center; gap: 4px; margin: 8px 12px 0; font-size: 13px; }
 .bank-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
 .bank-card { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 12px 14px; transition: border-color .2s; }
 .post-head.active .bank-card { border-color: var(--el-color-primary-light-5); }

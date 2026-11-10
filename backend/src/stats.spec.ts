@@ -1,7 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { entities, User, QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark } from './entities';
+import { entities, User, QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, Exam, ExamRecord, QuestionStat, UncertainMark } from './entities';
 import { AccessModule } from './access';
 import { StatsService } from './stats';
 
@@ -18,7 +18,7 @@ describe('StatsService.domains（知识域掌握度）', () => {
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
         AccessModule,
-        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark]),
+        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, Exam, ExamRecord, QuestionStat, UncertainMark]),
       ],
       providers: [StatsService],
     }).compile();
@@ -88,7 +88,7 @@ describe('StatsService.domains（知识域掌握度）', () => {
   afterAll(async () => { await ds.destroy(); });
 
   test('域聚合：正确率/判分样本/覆盖率/复发/到期/热度', async () => {
-    const { domains } = await service.domains(uid);
+    const { domains } = await service.domains(uid, 'user');
     const byName = Object.fromEntries(domains.map((d: any) => [d.domain, d]));
 
     const a = byName['域A'];
@@ -103,12 +103,12 @@ describe('StatsService.domains（知识域掌握度）', () => {
   });
 
   test('排序：有判分样本的按正确率升序（薄弱在前），无样本殿后', async () => {
-    const { domains } = await service.domains(uid);
+    const { domains } = await service.domains(uid, 'user');
     expect(domains.map((d: any) => d.domain)).toEqual(['域A', '域B', '未标注']);
   });
 
   test('趋势：近 7 天 + 累计，样本量随行（简答待判计入作答不计入判分）', async () => {
-    const { trend, totals } = await service.domains(uid);
+    const { trend, totals } = await service.domains(uid, 'user');
     expect(trend).toHaveLength(7);
     const today = trend[trend.length - 1];
     expect(today).toMatchObject({ answered: 5, graded: 4, correct: 3, rate: 75 });
@@ -117,7 +117,7 @@ describe('StatsService.domains（知识域掌握度）', () => {
   });
 
   test('用户隔离：其他用户的作答与错题不计入', async () => {
-    const { domains, totals } = await service.domains(otherId);
+    const { domains, totals } = await service.domains(otherId, 'user');
     expect(totals).toMatchObject({ attempts: 1, graded: 1, correct: 1 });
     const a = domains.find((d: any) => d.domain === '域A');
     expect(a).toMatchObject({ attempts: 1, correctRate: 100, wrongTotal: 0, dueCount: 0 });
@@ -131,7 +131,7 @@ describe('StatsService.dashboard（总览）', () => {
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
         AccessModule,
-        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark]),
+        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, Exam, ExamRecord, QuestionStat, UncertainMark]),
       ],
       providers: [StatsService],
     }).compile();
@@ -141,7 +141,7 @@ describe('StatsService.dashboard（总览）', () => {
     const bank = await ds.getRepository(QuestionBank).save({ name: 'dash-bank', subject: 'test', visibility: 'shared', ownerId: user.id, tags: '[]' });
     await ds.getRepository(PracticeSession).save({ userId: user.id, bankId: bank.id, mode: 'random', totalCount: 1, correctCount: 1, score: 100 });
 
-    const d = await service.dashboard(user.id);
+    const d = await service.dashboard(user.id, 'user');
     expect(d.recent.length).toBeGreaterThan(0);
     expect(d.recent[0].bankName).toBe('dash-bank');
     expect(d.uncertainCount).toBe(0);
@@ -155,7 +155,7 @@ describe('StatsService.dashboard（总览）', () => {
       imports: [
         TypeOrmModule.forRoot({ type: 'better-sqlite3', database: ':memory:', entities, synchronize: true }),
         AccessModule,
-        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark]),
+        TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, Exam, ExamRecord, QuestionStat, UncertainMark]),
       ],
       providers: [StatsService],
     }).compile();
@@ -170,7 +170,7 @@ describe('StatsService.dashboard（总览）', () => {
       { userId: user.id, questionId: q.id, source: 'practice', dueAt: new Date(Date.now() - 86400000), masteredAt: new Date() }, // 已掌握：两个口径都不计
     ]);
     expect(marks).toHaveLength(3);
-    const d = await service.dashboard(user.id);
+    const d = await service.dashboard(user.id, 'user');
     expect(d.uncertainCount).toBe(2);
     expect(d.uncertainDue).toBe(1);
     await ds.destroy();

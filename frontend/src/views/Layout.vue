@@ -38,7 +38,7 @@ const route = useRoute();
 const router = useRouter();
 const store = useUserStore();
 
-// O-003 菜单分组：现有 14 项按「备考 / 题库资产 / 数据与设置」归组。
+// O-003 菜单分组：按「备考 / 题库资产 / 数据与设置」归组。
 // 「题目管理」「扫描入库」为题库下钻页（/banks/:id/...，无独立路由），不设顶级菜单项，仍由题库管理进入。
 type MenuItem = { path: string; title: string; icon: string; admin?: boolean; /** 适用考试线，缺省=全线显示（TASK-023） */ exams?: ExamLine[] };
 const groups: { title: string; items: MenuItem[] }[] = [
@@ -46,9 +46,6 @@ const groups: { title: string; items: MenuItem[] }[] = [
     title: '备考',
     items: [
       { path: '/practice', title: '智能练习', icon: 'EditPen' },
-      // 案例分析：架构师线有案例真题，FDE 岗位的主观题（简答+场景题）也入在案例分析模块；论文训练仅架构师线
-      { path: '/case', title: '案例分析', icon: 'Document', exams: ['系统架构设计师', '前线部署工程师（FDE）'] },
-      { path: '/essay', title: '论文训练', icon: 'Notebook', exams: ['系统架构设计师'] },
       { path: '/cards', title: '决策训练', icon: 'Postcard' },
       { path: '/exams', title: '模拟考试', icon: 'Timer' },
       { path: '/wrong', title: '错题本', icon: 'Warning' },

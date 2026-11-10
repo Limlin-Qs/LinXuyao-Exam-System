@@ -78,7 +78,7 @@
         <div v-if="dlg.card.relatedCaseId || dlg.card.relatedMaterial" class="sec">
           <b>关联</b>
           <div class="flex gap" style="flex-wrap:wrap">
-            <el-link v-if="dlg.card.relatedCaseId" type="primary" @click="$router.push('/case')">📋 案例题 #{{ dlg.card.relatedCaseId }}</el-link>
+            <el-link v-if="dlg.card.relatedCaseId" type="primary" @click="$router.push({ path: '/practice', query: { kind: 'case' } })">📋 案例题 #{{ dlg.card.relatedCaseId }}</el-link>
             <span v-if="dlg.card.relatedMaterial" class="text-muted">📄 {{ dlg.card.relatedMaterial }}</span>
           </div>
         </div>

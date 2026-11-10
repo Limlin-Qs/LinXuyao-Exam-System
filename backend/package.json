@@ -9,6 +9,7 @@
     "start": "node dist/main.js",
     "seed": "ts-node src/seed.ts",
     "migrate": "ts-node src/migrate-assets.ts",
+    "migrate:schema": "ts-node src/migrate-schema.ts",
     "backup": "ts-node src/backup.ts",
     "generate-baseline": "ts-node src/generate-baseline.ts",
     "generate-cards": "ts-node src/generate-cards.ts",

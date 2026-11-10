@@ -460,4 +460,14 @@ export class ScanJobItem {
   @CreateDateColumn() createdAt: Date;
 }
 
-export const entities = [User, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, EssayQuestion, EssayRecord, DecisionCard, DecisionCardAttempt, UncertainMark, PointLog, BankUnlock, ScanJob, ScanJobItem];
+/** 账号级备考岗位：只保存学习入口，不关联或级联删除题库、论文、案例及作答历史 */
+@Entity('study_posts')
+@Index('IDX_study_posts_user_subject', ['userId', 'subject'], { unique: true })
+export class StudyPost {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  @Column({ length: 50 }) subject: string;
+  @CreateDateColumn() createdAt: Date;
+}
+
+export const entities = [User, StudyPost, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, EssayQuestion, EssayRecord, DecisionCard, DecisionCardAttempt, UncertainMark, PointLog, BankUnlock, ScanJob, ScanJobItem];

@@ -5,10 +5,10 @@
       <h3 style="margin-top:0">开始智能练习</h3>
       <el-form label-width="90px">
         <el-form-item label="岗位">
-          <el-select v-model="cfg.post" style="width:100%" placeholder="选择岗位" @change="onPostChange">
+          <el-select v-model="cfg.post" style="width:100%" :loading="store.studyPostsLoading" placeholder="选择已添加的备考岗位" @change="onPostChange">
             <el-option v-for="post in posts" :key="post" :label="post" :value="post" />
           </el-select>
-          <div class="text-muted">岗位选择会保存在当前浏览器，下次进入自动带出</div>
+          <div class="text-muted">岗位清单与当前账号绑定，可在学习总览增删；当前选择会在刷新后保留</div>
         </el-form-item>
         <el-form-item label="题库">
           <el-select v-model="cfg.bankKey" style="width:100%" :disabled="!cfg.post" placeholder="选择该岗位下的题库">
@@ -49,6 +49,8 @@
           </el-form-item>
         </template>
       </el-form>
+      <el-alert v-if="store.studyPostsLoaded && !posts.length" title="当前账号还没有备考岗位" description="请先到学习总览添加岗位，再回来选择题库。" type="info" :closable="false" show-icon style="margin-bottom:16px" />
+      <el-button v-if="!posts.length" style="width:100%;margin-bottom:12px" @click="$router.push('/dashboard')">去学习总览添加岗位</el-button>
       <el-button type="primary" size="large" style="width:100%" :loading="loading" :disabled="!selectedTarget" @click="start">
         {{ startText }}
       </el-button>
@@ -148,15 +150,7 @@ const aiText = ref('');
 const sessionId = ref(0);
 
 const modeName = (m: string) => ({ random: '随机练习', sequential: '顺序练习', wrong: '错题练习', recite: '背题模式' }[m] || m);
-const posts = computed(() => {
-  const values = new Set<string>([ARCHITECT_POST]);
-  for (const bank of banks.value) {
-    const post = (bank.subject || '').trim();
-    if (post) values.add(post);
-  }
-  if (cfg.post) values.add(cfg.post);
-  return [...values].sort((a, b) => a === ARCHITECT_POST ? -1 : b === ARCHITECT_POST ? 1 : a.localeCompare(b, 'zh-CN'));
-});
+const posts = computed(() => store.studyPosts.map(item => item.subject));
 const availableTargets = computed<PracticeTarget[]>(() => {
   const targets = banks.value.filter(bank => (bank.subject || '').trim() === cfg.post).map(bank => ({
     key: `bank:${bank.id}`, name: bank.name, kind: 'questions' as const, bankId: bank.id, questionCount: bank.questionCount,
@@ -220,15 +214,17 @@ async function aiExplain(it: any) {
   } catch { aiDlg.value = false; }
 }
 onMounted(async () => {
-  banks.value = await api.get('/banks');
-  cfg.post = store.currentPost || '';
+  const [bankRows] = await Promise.all([api.get('/banks'), store.loadStudyPosts()]);
+  banks.value = bankRows;
+  cfg.post = store.currentPost && posts.value.includes(store.currentPost) ? store.currentPost : '';
   const kind = typeof route.query.kind === 'string' ? route.query.kind : '';
-  if (kind === 'case' || kind === 'essay') {
+  if ((kind === 'case' || kind === 'essay') && posts.value.includes(ARCHITECT_POST)) {
     cfg.post = ARCHITECT_POST;
     store.setCurrentPost(ARCHITECT_POST);
     cfg.bankKey = kind;
     stage.value = kind;
   } else {
+    if (kind === 'case' || kind === 'essay') ElMessage.info('请先在当前账号的学习总览中添加系统架构设计师岗位');
     selectSoleTarget();
   }
   await loadDomains();

@@ -1,7 +1,7 @@
 <template>
   <div class="layout">
     <aside class="aside">
-      <div class="logo">🎓 琳煦垚考试测评</div>
+      <div class="logo">🎓 {{ APP_NAME }}</div>
       <div v-for="g in visibleGroups" :key="g.title" class="menu-group">
         <div class="menu-group-title" @click="toggleGroup(g.title)">
           <span>{{ g.title }}</span>
@@ -32,7 +32,7 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useUserStore, ExamLine } from '../store';
+import { useUserStore, ExamLine, APP_NAME } from '../store';
 
 const route = useRoute();
 const router = useRouter();

@@ -1,6 +1,12 @@
 import { defineStore } from 'pinia';
 import api from './api';
 
+/**
+ * 产品名（双产品线品牌差异点，见 docs/BRANCHING.md）：
+ * main=商业化线「琳煦垚考试测评」，innovation=创新提报线「智考通」。改品牌只动这里。
+ */
+export const APP_NAME = '琳煦垚考试测评';
+
 /** 岗位资格线固定三选一：岗位线增减是低频事件，直接改代码（「智创研发评测」是 FDE 岗位的试题名，不是岗位） */
 export const EXAM_LINES = ['系统架构设计师', '前线部署工程师（FDE）', '软件设计师'] as const;
 export type ExamLine = (typeof EXAM_LINES)[number];

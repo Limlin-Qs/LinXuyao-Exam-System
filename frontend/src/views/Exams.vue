@@ -178,9 +178,10 @@ onMounted(() => {
   load();
   api.get('/banks').then((b) => {
     banks.value = b;
-    // 全局当前题库（学习总览卡片选择）预填组卷题库；用户在表单改选不反写全局（组卷是单次场景）
-    if (store.currentBank && banks.value.some(x => x.id === store.currentBank!.id) && !createForm.bankId) {
-      createForm.bankId = store.currentBank.id;
+    // 当前岗位（学习总览选择）下仅一套可见试题时预填组卷题库；用户在表单改选不反写全局（组卷是单次场景）
+    if (store.currentPost && !createForm.bankId) {
+      const inPost = banks.value.filter((x: any) => (x.subject || '').trim() === store.currentPost);
+      if (inPost.length === 1) createForm.bankId = inPost[0].id;
     }
   });
 });

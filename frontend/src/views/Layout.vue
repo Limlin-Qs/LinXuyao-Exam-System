@@ -5,17 +5,6 @@
       <div v-for="g in visibleGroups" :key="g.title" class="menu-group">
         <div class="menu-group-title" @click="toggleGroup(g.title)">
           <span>{{ g.title }}</span>
-          <!-- 「我的考试」切换器（TASK-023）：放备考组标题行内，不新增行；@click.stop 避免点选框触发组折叠 -->
-          <el-select
-            v-if="g.title === '备考'"
-            class="exam-switch"
-            :model-value="store.currentExam"
-            size="small"
-            @click.stop
-            @change="switchExam"
-          >
-            <el-option v-for="e in EXAM_LINES" :key="e" :label="e" :value="e" />
-          </el-select>
           <el-icon class="menu-arrow" :class="{ closed: collapsed[g.title] }"><component :is="'ArrowRight'" /></el-icon>
         </div>
         <div v-show="!collapsed[g.title]">
@@ -43,7 +32,7 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useUserStore, EXAM_LINES, ExamLine } from '../store';
+import { useUserStore, ExamLine } from '../store';
 
 const route = useRoute();
 const router = useRouter();
@@ -57,8 +46,8 @@ const groups: { title: string; items: MenuItem[] }[] = [
     title: '备考',
     items: [
       { path: '/practice', title: '智能练习', icon: 'EditPen' },
-      // 案例分析/论文训练仅架构师线有题：智创研发评测（FDE 主观题在案例分析）、软件设计师均隐藏
-      { path: '/case', title: '案例分析', icon: 'Document', exams: ['系统架构设计师'] },
+      // 案例分析：架构师线有案例真题，FDE 线的主观题（简答+场景题）也入在案例分析模块；论文训练仅架构师线
+      { path: '/case', title: '案例分析', icon: 'Document', exams: ['系统架构设计师', '智创研发评测'] },
       { path: '/essay', title: '论文训练', icon: 'Notebook', exams: ['系统架构设计师'] },
       { path: '/cards', title: '决策训练', icon: 'Postcard' },
       { path: '/exams', title: '模拟考试', icon: 'Timer' },
@@ -90,12 +79,7 @@ const visibleGroups = computed(() => groups.map(g => ({
   items: g.items.filter(m => (!m.admin || store.isAdmin) && (!m.exams || m.exams.includes(store.currentExam))),
 })));
 
-// 「我的考试」切换：全局生效；整页刷新让当前页按新考试线重新取数，避免各视图残留旧线数据
-function switchExam(exam: ExamLine) {
-  if (exam === store.currentExam) return;
-  store.setCurrentExam(exam);
-  window.location.reload();
-}
+// 考试线切换入口已移至「学习总览」题库卡片：考试线由所选题库科目派生（见 store.setCurrentBank）
 
 // O-003 折叠状态：默认全部展开，localStorage(key=menuCollapsed) 记忆，刷新后保留
 const COLLAPSE_KEY = 'menuCollapsed';
@@ -120,8 +104,6 @@ function logout() {
 
 <style scoped>
 .layout { display: flex; height: 100%; }
-/* 考试线切换器：限宽避免挤爆 216px 侧栏的组标题行 */
-.exam-switch { width: 118px; }
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .header { height: 56px; background: #fff; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; box-shadow: 0 1px 4px rgba(0,21,41,.08); }
 .page-title { font-size: 17px; font-weight: 600; }

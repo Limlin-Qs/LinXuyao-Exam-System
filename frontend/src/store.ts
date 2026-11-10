@@ -12,11 +12,25 @@ function readCurrentExam(): ExamLine {
   return (EXAM_LINES as readonly string[]).includes(saved) ? (saved as ExamLine) : DEFAULT_EXAM;
 }
 
+/** 当前题库（学习总览卡片选择）：总览统计与备考功能（练习/组卷）跟随所选题库 */
+export interface CurrentBank { id: number; name: string; subject: string; ownerId: number }
+const BANK_KEY = 'lxy_current_bank';
+
+function readCurrentBank(): CurrentBank | null {
+  try {
+    const b = JSON.parse(localStorage.getItem(BANK_KEY) || 'null');
+    return b && Number.isInteger(b.id) && typeof b.name === 'string' && typeof b.subject === 'string'
+      ? { id: b.id, name: b.name, subject: b.subject, ownerId: Number.isInteger(b.ownerId) ? b.ownerId : 0 }
+      : null;
+  } catch { return null; }
+}
+
 export const useUserStore = defineStore('user', {
   state: () => ({
     token: localStorage.getItem('lxy_token') || '',
     user: JSON.parse(localStorage.getItem('lxy_user') || 'null'),
     currentExam: readCurrentExam(),
+    currentBank: readCurrentBank(),
   }),
   getters: {
     isLogin: (s) => !!s.token,
@@ -47,6 +61,20 @@ export const useUserStore = defineStore('user', {
     setCurrentExam(exam: ExamLine) {
       this.currentExam = exam;
       localStorage.setItem(EXAM_KEY, exam);
+    },
+    /**
+     * 选择当前题库（学习总览卡片）：全局生效（localStorage 记忆）。
+     * 考试线随题库科目派生（侧边栏切换器已移除）：科目是合法考试线时同步切换，
+     * 否则保持原线（未分类/自定义科目不扰动菜单过滤）。传 null 清除选择（回全局口径）。
+     */
+    setCurrentBank(bank: { id: number; name: string; subject?: string | null; ownerId?: number } | null) {
+      this.currentBank = bank
+        ? { id: bank.id, name: bank.name, subject: (bank.subject || '').trim(), ownerId: bank.ownerId ?? 0 }
+        : null;
+      if (this.currentBank) localStorage.setItem(BANK_KEY, JSON.stringify(this.currentBank));
+      else localStorage.removeItem(BANK_KEY);
+      const subject = this.currentBank?.subject || '';
+      if (subject && (EXAM_LINES as readonly string[]).includes(subject)) this.setCurrentExam(subject as ExamLine);
     },
   },
 });

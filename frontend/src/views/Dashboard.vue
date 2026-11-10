@@ -1,5 +1,36 @@
 <template>
   <div class="page">
+    <!-- 题库选择入口（原侧边栏切换器移此）：卡片选择当前题库，下方总览与练习/组卷跟随所选题库 -->
+    <div class="card" style="margin-bottom:14px">
+      <div class="between mb">
+        <b>我的题库</b>
+        <span class="text-muted" style="font-size:12px">点击卡片切换当前题库，考试线随题库科目自动适配</span>
+      </div>
+      <EmptyState v-if="!cardsLoading && !bankCards.length" description="暂无可用题库" action-text="去新建题库" @action="$router.push('/banks')" />
+      <div v-else class="bank-cards">
+        <div
+          v-for="c in bankCards"
+          :key="c.id"
+          class="bank-card"
+          :class="{ active: c.id === store.currentBank?.id }"
+          @click="selectBank(c)"
+        >
+          <div class="bank-card-head">
+            <el-tooltip :content="c.name" :disabled="c.name.length <= 16" placement="top">
+              <b class="bank-card-name">{{ c.name }}</b>
+            </el-tooltip>
+            <el-tag v-if="isExamLine(c.subject)" size="small" effect="plain" type="info">{{ c.subject }}</el-tag>
+            <el-icon v-if="canRename(c)" class="bank-card-edit" title="重命名" @click.stop="openRename(c)"><EditPen /></el-icon>
+          </div>
+          <div class="text-muted" style="font-size:12px;margin:4px 0 8px">{{ c.subject || '未分类' }} · {{ c.questionCount }} 题</div>
+          <div class="bar-track"><div class="bar" :style="{ width: c.progress + '%', background: c.progress >= 80 ? '#67c23a' : c.progress >= 40 ? '#e6a23c' : '#409eff' }"></div></div>
+          <div class="text-muted" style="font-size:12px;margin-top:6px">
+            已练 {{ c.practiced }}/{{ c.questionCount }}（{{ c.progress }}%） · {{ c.lastStudiedAt ? '最近 ' + fmtTime(c.lastStudiedAt) : '还没练过' }}
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="flex gap" style="margin-bottom:14px">
       <div class="stat-card" style="background:linear-gradient(135deg,#409eff,#36a3f7);flex:1">
         <div class="label">练习场次</div><div class="num">{{ s.practiceSessions }}</div><div class="icon">📝</div>
@@ -160,27 +191,97 @@
         <el-table-column prop="createdAt" label="时间" width="180" />
       </el-table>
     </div>
+
+    <el-dialog v-model="renameDlg" title="重命名题库" width="420px">
+      <el-input v-model="renameName" maxlength="60" show-word-limit placeholder="题库名称" />
+      <template #footer>
+        <el-button @click="renameDlg = false">取消</el-button>
+        <el-button type="primary" :loading="renaming" @click="doRename">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import { EditPen } from '@element-plus/icons-vue';
 import api from '../api';
+import { useUserStore, EXAM_LINES } from '../store';
+import EmptyState from '../components/EmptyState.vue';
 
+const store = useUserStore();
 const s = reactive({ practiceSessions: 0, correctRate: 0, dueCount: 0, avgExamScore: 0, banks: 0, questions: 0, masteredCount: 0, uncertainCount: 0, uncertainDue: 0, recent: [] as any[] });
 const d = reactive({ domains: [] as any[], trend: [] as any[], totals: null as any });
 const caseSummary = reactive({ pendingReview: 0, byType: [] as Array<{ name: string; count: number }> });
+const bankCards = ref<any[]>([]);
+const cardsLoading = ref(true);
 const modeName = (m: string) => ({ random: '随机练习', sequential: '顺序练习', recite: '背题模式', wrong: '错题练习' }[m] || m);
 const rateColor = (r: number | null) => (r == null ? '#c0c4cc' : r < 60 ? '#f56c6c' : r < 80 ? '#e6a23c' : '#67c23a');
+const isExamLine = (subject: string) => (EXAM_LINES as readonly string[]).includes(subject);
+const canRename = (c: any) => store.isAdmin || store.user?.id === c.ownerId;
+const fmtTime = (t: string) => String(t).slice(5, 16).replace('T', ' ');
+
+async function loadCards() {
+  cardsLoading.value = true;
+  try { bankCards.value = await api.get('/stats/bank-cards'); } finally { cardsLoading.value = false; }
+  // 记忆中的题库已不可见（被删/失权）时清除选择，回全局口径
+  const cur = store.currentBank;
+  if (cur && !bankCards.value.some((c: any) => c.id === cur.id)) store.setCurrentBank(null);
+}
+
+async function load() {
+  const params = store.currentBank ? { bankId: store.currentBank.id } : {};
+  Object.assign(s, await api.get('/stats/dashboard', { params }));
+  try { Object.assign(d, await api.get('/stats/domains', { params })); } catch { /* 知识域统计失败不阻塞仪表盘 */ }
+  try { Object.assign(caseSummary, await api.get('/cases/mistakes/summary')); } catch { /* 案例统计失败不阻塞仪表盘 */ }
+}
+
+/** 选择当前题库：全局生效（考试线随科目派生），总览数据按库刷新 */
+function selectBank(c: any) {
+  if (store.currentBank?.id === c.id) return;
+  store.setCurrentBank(c);
+  load();
+}
+
+const renameDlg = ref(false);
+const renameName = ref('');
+const renaming = ref(false);
+const renameTarget = ref<any>(null);
+function openRename(c: any) {
+  renameName.value = c.name;
+  renameTarget.value = c;
+  renameDlg.value = true;
+}
+async function doRename() {
+  const name = renameName.value.trim();
+  if (!name) return ElMessage.warning('请输入题库名称');
+  renaming.value = true;
+  try {
+    await api.patch(`/banks/${renameTarget.value.id}`, { name });
+    ElMessage.success('已重命名');
+    renameDlg.value = false;
+    if (store.currentBank?.id === renameTarget.value.id) store.setCurrentBank({ ...store.currentBank, name });
+    await loadCards();
+  } finally { renaming.value = false; }
+}
 
 onMounted(async () => {
-  Object.assign(s, await api.get('/stats/dashboard'));
-  try { Object.assign(d, await api.get('/stats/domains')); } catch { /* 知识域统计失败不阻塞仪表盘 */ }
-  try { Object.assign(caseSummary, await api.get('/cases/mistakes/summary')); } catch { /* 案例统计失败不阻塞仪表盘 */ }
+  await loadCards();
+  await load();
 });
 </script>
 
 <style scoped>
+/* 题库卡片：横向自适应网格，选中态主色描边 */
+.bank-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.bank-card { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 12px 14px; cursor: pointer; transition: border-color .2s, box-shadow .2s; }
+.bank-card:hover { border-color: var(--el-color-primary-light-5); }
+.bank-card.active { border-color: var(--el-color-primary); box-shadow: 0 0 0 1px var(--el-color-primary) inset; }
+.bank-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bank-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bank-card-edit { margin-left: auto; color: var(--el-text-color-secondary); flex-shrink: 0; }
+.bank-card-edit:hover { color: var(--el-color-primary); }
 .bar-track { flex: 1; height: 8px; border-radius: 4px; background: #f0f2f5; overflow: hidden; }
 .bar { height: 100%; border-radius: 4px; transition: width 0.3s; }
 .trend-row { gap: 10px; align-items: flex-end; }

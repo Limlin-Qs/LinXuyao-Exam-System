@@ -174,7 +174,16 @@ async function submitExam(p: { answers: any; usedSeconds: number; uncertain: num
   Object.assign(playResult, res);
   playStage.value = 'result';
 }
-onMounted(() => { load(); api.get('/banks').then((b) => banks.value = b); });
+onMounted(() => {
+  load();
+  api.get('/banks').then((b) => {
+    banks.value = b;
+    // 全局当前题库（学习总览卡片选择）预填组卷题库；用户在表单改选不反写全局（组卷是单次场景）
+    if (store.currentBank && banks.value.some(x => x.id === store.currentBank!.id) && !createForm.bankId) {
+      createForm.bankId = store.currentBank.id;
+    }
+  });
+});
 </script>
 
 <style scoped>

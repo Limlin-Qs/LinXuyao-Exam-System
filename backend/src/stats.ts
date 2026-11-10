@@ -1,13 +1,23 @@
-import { Module, Controller, Get, Param, Injectable, UseGuards, ParseIntPipe, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { Module, Controller, Get, Param, Injectable, UseGuards, ParseIntPipe, ForbiddenException, NotFoundException, Query } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, IsNull, LessThanOrEqual } from 'typeorm';
-import { QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark } from './entities';
+import { IsInt, IsOptional, Min } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, Exam, QuestionStat, UncertainMark } from './entities';
 import { JwtAuthGuard, CurrentUser, grade, toArr, toJson } from './common';
 import { BankAccessService } from './access';
 
 // TASK-007 知识域口径：domain = tags[0]（导入题库的约定首标签），无标签归入“未标注”
 const UNTAGGED = '未标注';
+
+/** 学习总览题库范围参数：携带 bankId 时统计口径限定为该题库（须对用户可见） */
+export class StatsScopeQueryDto {
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null || value === '' ? undefined : Number(value)))
+  @IsInt() @Min(1)
+  bankId?: number;
+}
 
 @Injectable()
 export class StatsService {
@@ -18,34 +28,55 @@ export class StatsService {
     @InjectRepository(PracticeAnswer) private answers: Repository<PracticeAnswer>,
     @InjectRepository(WrongQuestion) private wrong: Repository<WrongQuestion>,
     @InjectRepository(ExamRecord) private records: Repository<ExamRecord>,
+    @InjectRepository(Exam) private exams: Repository<Exam>,
     @InjectRepository(QuestionStat) private stats: Repository<QuestionStat>,
     @InjectRepository(UncertainMark) private uncertainMarks: Repository<UncertainMark>,
     private access: BankAccessService,
   ) {}
 
-  async dashboard(userId: number) {
-    const [banks, questions, sessionCount, wrongRows, records] = await Promise.all([
-      this.banks.count(),
-      this.questions.count(),
-      this.sessions.countBy({ userId }),
-      this.wrong.findBy({ userId }),
+  /** 题库范围断言：bankId 存在时须可见（沿 assertRead 的 404 口径，不暴露私有库存在性） */
+  private async scopeBank(bankId: number | undefined, userId: number, role: string) {
+    if (!bankId) return null;
+    return this.access.assertRead(await this.banks.findOneBy({ id: bankId }), userId, role);
+  }
+
+  // bankId 存在时统计口径限定为该题库；「待回看（拿不准）」是跨库个人待办，恒为全局口径
+  async dashboard(userId: number, role: string, bankId?: number) {
+    await this.scopeBank(bankId, userId, role);
+    const [bankCount, questions, sessionCount, wrongRows, records] = await Promise.all([
+      bankId ? Promise.resolve(1) : this.banks.count(),
+      bankId ? this.questions.countBy({ bankId }) : this.questions.count(),
+      this.sessions.countBy({ userId, ...(bankId ? { bankId } : {}) }),
+      this.wrong.findBy({ userId, ...(bankId ? { bankId } : {}) }),
       this.records.findBy({ userId }),
     ]);
-    const due = await this.wrong.createQueryBuilder('w').where('w.userId = :uid AND w.dueAt <= :now', { uid: userId, now: new Date() }).getCount();
-    // 需求2：待回看（拿不准未清除）总数与到期数，用于仪表盘提醒
+    const due = await this.wrong.createQueryBuilder('w')
+      .where('w.userId = :uid', { uid: userId })
+      .andWhere(bankId ? 'w.bankId = :bid' : '1=1', { bid: bankId })
+      .andWhere('w.dueAt <= :now', { now: new Date() }).getCount();
+    // 需求2：待回看（拿不准未清除）总数与到期数，用于仪表盘提醒（跨库全局口径）
     const now = new Date();
     const [uncertainCount, uncertainDue] = await Promise.all([
       this.uncertainMarks.countBy({ userId, masteredAt: IsNull() }),
       this.uncertainMarks.count({ where: { userId, masteredAt: IsNull(), dueAt: LessThanOrEqual(now) } }),
     ]);
-    const ans = await this.sessions.createQueryBuilder('s').select('SUM(s.correctCount)', 'c').addSelect('SUM(s.totalCount)', 't').where('s.userId = :uid', { uid: userId }).getRawOne();
-    const ex = records.length ? records.reduce((a, r) => a + r.score, 0) / records.length : 0;
+    const ans = await this.sessions.createQueryBuilder('s').select('SUM(s.correctCount)', 'c').addSelect('SUM(s.totalCount)', 't')
+      .where('s.userId = :uid', { uid: userId })
+      .andWhere(bankId ? 's.bankId = :bid' : '1=1', { bid: bankId }).getRawOne();
+    // 考试记录无 bankId 冗余，按库过滤时经所属考试（exam.bankId）归集
+    let scopedRecords = records;
+    if (bankId) {
+      const examIds = (await this.exams.findBy({ bankId })).map(e => e.id);
+      scopedRecords = examIds.length ? records.filter(r => examIds.includes(r.examId)) : [];
+    }
+    const ex = scopedRecords.length ? scopedRecords.reduce((a, r) => a + r.score, 0) / scopedRecords.length : 0;
     const recent = await this.sessions.createQueryBuilder('s')
       .leftJoin(QuestionBank, 'b', 'b.id = s.bankId')
       .select(['s.id', 's.mode', 's.totalCount', 's.correctCount', 's.score', 's.createdAt', 'b.name AS bankName'])
-      .where('s.userId = :uid', { uid: userId }).orderBy('s.id', 'DESC').limit(10).getRawMany();
+      .where('s.userId = :uid', { uid: userId })
+      .andWhere(bankId ? 's.bankId = :bid' : '1=1', { bid: bankId }).orderBy('s.id', 'DESC').limit(10).getRawMany();
     return {
-      banks, questions,
+      banks: bankCount, questions,
       practiceSessions: sessionCount,
       wrongCount: wrongRows.length,
       masteredCount: wrongRows.filter(w => w.mastered === 1).length,
@@ -53,7 +84,7 @@ export class StatsService {
       uncertainCount,
       uncertainDue,
       correctRate: ans && ans.t ? Math.round((Number(ans.c) / Number(ans.t)) * 100) : 0,
-      examCount: records.length,
+      examCount: scopedRecords.length,
       avgExamScore: Math.round(ex * 10) / 10,
       recent: recent.map((r: any) => ({ id: r.s_id, mode: r.s_mode, totalCount: r.s_totalCount, correctCount: r.s_correctCount, score: r.s_score, createdAt: r.s_createdAt, bankName: r.bankName })),
     };
@@ -87,9 +118,11 @@ export class StatsService {
 
   // TASK-007: 按知识域聚合个人学习数据。掌握度 = 该用户判分作答的正确率（练习 + 已交考试重算）；
   // 交互热度 = question_stats.heatScore 汇总（站内全体交互），两者口径分开命名。
-  async domains(userId: number) {
+  // bankId 存在时题目域限定该库；作答/错题事件按「题目是否属于该库」过滤（考试事件经快照题号同样收敛）。
+  async domains(userId: number, role: string, bankId?: number) {
+    await this.scopeBank(bankId, userId, role);
     const [questions, statRows, wrongRows, sessions, records] = await Promise.all([
-      this.questions.find(),
+      bankId ? this.questions.findBy({ bankId }) : this.questions.find(),
       this.stats.find(),
       this.wrong.findBy({ userId }),
       this.sessions.findBy({ userId }),
@@ -100,7 +133,7 @@ export class StatsService {
     questions.forEach(q => domainOf.set(q.id, toArr(q.tags)[0] || UNTAGGED));
 
     // 该用户全部作答事件：练习（PracticeAnswer 已判分）+ 考试（快照按交卷同口径重算，旧快照无答案时回退实时题目）
-    const events: { questionId: number; ok: boolean | null; at: Date }[] = [];
+    let events: { questionId: number; ok: boolean | null; at: Date }[] = [];
     if (sessions.length) {
       const answers = await this.answers.findBy({ sessionId: In(sessions.map(s => s.id)) });
       answers.forEach(a => events.push({ questionId: a.questionId, ok: a.isCorrect == null ? null : a.isCorrect === 1, at: new Date(a.answeredAt) }));
@@ -115,6 +148,8 @@ export class StatsService {
         events.push({ questionId: s.questionId, ok, at: new Date(rec.submittedAt) });
       }
     }
+    // 按库过滤：只保留属于该库题目的作答（domainOf 仅含库内题），趋势与累计随之收敛
+    if (bankId) events = events.filter(e => domainOf.has(e.questionId));
 
     const heatOf = new Map<number, number>();
     statRows.forEach(s => heatOf.set(s.questionId, s.heatScore));
@@ -186,19 +221,52 @@ export class StatsService {
       totals: { attempts: totA, graded: totG, correct: totC, correctRate: totG ? Math.round((totC / totG) * 1000) / 10 : null },
     };
   }
+
+  /**
+   * 学习总览·题库卡片数据：用户可见题库 × { 题量, 该用户去重已练题数, 练习场次数, 最近学习时间 }。
+   * 进度口径 = 去重已练题数 / 题量（练习作答计；考试作答不重复计入练习进度）。
+   */
+  async bankCards(userId: number, role: string) {
+    const all = await this.banks.find();
+    const visible: QuestionBank[] = [];
+    for (const b of all) if (await this.access.canRead(b, userId, role)) visible.push(b);
+    const [qRows, sessRows, ansRows] = await Promise.all([
+      this.questions.createQueryBuilder('q').select('q.bankId', 'bankId').addSelect('COUNT(*)', 'n').groupBy('q.bankId').getRawMany(),
+      this.sessions.createQueryBuilder('s').select('s.bankId', 'bankId').addSelect('COUNT(*)', 'n').addSelect('MAX(s.createdAt)', 'lastAt')
+        .where('s.userId = :uid', { uid: userId }).groupBy('s.bankId').getRawMany(),
+      this.answers.createQueryBuilder('a').innerJoin(PracticeSession, 's', 's.id = a.sessionId')
+        .select('s.bankId', 'bankId').addSelect('COUNT(DISTINCT a.questionId)', 'n')
+        .where('s.userId = :uid', { uid: userId }).groupBy('s.bankId').getRawMany(),
+    ]);
+    const qc = new Map(qRows.map((r: any) => [Number(r.bankId), Number(r.n)]));
+    const sc = new Map(sessRows.map((r: any) => [Number(r.bankId), { sessions: Number(r.n), lastAt: r.lastAt }]));
+    const ac = new Map(ansRows.map((r: any) => [Number(r.bankId), Number(r.n)]));
+    return visible.map(b => {
+      const questionCount = qc.get(b.id) || 0;
+      const practiced = ac.get(b.id) || 0;
+      return {
+        id: b.id, name: b.name, subject: b.subject || '', ownerId: b.ownerId,
+        questionCount, practiced,
+        progress: questionCount ? Math.round((practiced / questionCount) * 100) : 0,
+        sessionCount: sc.get(b.id)?.sessions || 0,
+        lastStudiedAt: sc.get(b.id)?.lastAt || null,
+      };
+    }).sort((x, y) => (y.lastStudiedAt || '').localeCompare(x.lastStudiedAt || '') || x.id - y.id); // 最近学过的在前，没学过的按 id
+  }
 }
 
 @UseGuards(JwtAuthGuard)
 @Controller('stats')
 export class StatsController {
   constructor(private svc: StatsService) {}
-  @Get('dashboard') dashboard(@CurrentUser() u: any) { return this.svc.dashboard(u.id); }
-  @Get('domains') domains(@CurrentUser() u: any) { return this.svc.domains(u.id); }
+  @Get('dashboard') dashboard(@CurrentUser() u: any, @Query() q: StatsScopeQueryDto) { return this.svc.dashboard(u.id, u.role, q.bankId); }
+  @Get('domains') domains(@CurrentUser() u: any, @Query() q: StatsScopeQueryDto) { return this.svc.domains(u.id, u.role, q.bankId); }
+  @Get('bank-cards') bankCards(@CurrentUser() u: any) { return this.svc.bankCards(u.id, u.role); }
   @Get('bank/:bankId') bank(@CurrentUser() u: any, @Param('bankId', ParseIntPipe) bankId: number) { return this.svc.bankDetail(bankId, u.id, u.role); }
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, QuestionStat, UncertainMark])],
+  imports: [TypeOrmModule.forFeature([QuestionBank, Question, PracticeSession, PracticeAnswer, WrongQuestion, ExamRecord, Exam, QuestionStat, UncertainMark])],
   controllers: [StatsController],
   providers: [StatsService],
 })

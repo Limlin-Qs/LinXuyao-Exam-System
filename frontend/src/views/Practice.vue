@@ -5,7 +5,7 @@
       <h3 style="margin-top:0">开始智能练习</h3>
       <el-form label-width="90px">
         <el-form-item label="题库">
-          <el-select v-model="cfg.bankId" style="width:100%" placeholder="选择题库">
+          <el-select v-model="cfg.bankId" style="width:100%" placeholder="选择题库" @change="onBankChange">
             <el-option v-for="b in banks" :key="b.id" :label="`${b.name}（${b.questionCount} 题）`" :value="b.id" />
           </el-select>
         </el-form-item>
@@ -78,10 +78,12 @@ import { onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import api from '../api';
+import { useUserStore } from '../store';
 import QuestionPlayer from './QuestionPlayer.vue';
 import AnswerFeedback from '../components/AnswerFeedback.vue';
 
 const route = useRoute();
+const store = useUserStore();
 const banks = ref<any[]>([]);
 const domains = ref<any[]>([]);
 const cfg = reactive<any>({ bankId: null, mode: 'random', count: 20, types: [], domain: null });
@@ -129,6 +131,8 @@ async function aiExplain(it: any) {
 }
 onMounted(async () => {
   banks.value = await api.get('/banks');
+  // 全局当前题库（学习总览卡片选择）预填；记忆库已不可见时不预填
+  if (store.currentBank && banks.value.some(b => b.id === store.currentBank!.id)) cfg.bankId = store.currentBank.id;
   try { domains.value = (await api.get('/stats/domains')).domains || []; } catch { domains.value = []; }
   // 从仪表盘“练此域”跳转而来时预填知识域
   if (typeof route.query.domain === 'string' && route.query.domain) {
@@ -136,6 +140,12 @@ onMounted(async () => {
     ElMessage.info(`已按知识域「${route.query.domain}」预填，请选择题库后开始`);
   }
 });
+
+/** 练习页改选库时反向同步全局（学习总览/组卷跟随），保持「当前题库」单一口径 */
+function onBankChange(id: number) {
+  const bank = banks.value.find(b => b.id === id);
+  if (bank) store.setCurrentBank(bank);
+}
 </script>
 
 <style scoped>

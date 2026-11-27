@@ -71,6 +71,26 @@
       </div>
     </div>
 
+    <!-- P07 学习计划：本周任务摘要，点击进入学习计划页（加载失败时整卡隐藏，不影响其他卡片） -->
+    <div v-if="planWeek.loaded" class="card plan-week-card" style="margin-bottom:14px">
+      <div class="flex gap" style="align-items:center">
+        <div style="flex:1;min-width:0">
+          <div class="mb">
+            <b>本周学习计划</b>
+            <span class="text-muted" style="font-size:12px;margin-left:8px">
+              {{ planWeek.plan ? planWeek.plan.title + ' · ' + planWeek.weekKey : '还没有学习计划' }}
+            </span>
+          </div>
+          <div v-if="planWeek.plan" class="flex" style="align-items:center;gap:8px">
+            <div class="bar-track"><div class="bar" :style="{ width: planWeekRate + '%', background: planWeekRate >= 80 ? '#67c23a' : planWeekRate >= 40 ? '#e6a23c' : '#409eff' }"></div></div>
+            <span class="text-muted" style="font-size:12px;white-space:nowrap">已完成 {{ planWeek.done }}/{{ planWeek.total }}</span>
+          </div>
+          <div v-else class="text-muted" style="font-size:13px">创建一份按周组织的备考计划，把半年规划拆成每周任务。</div>
+        </div>
+        <el-button type="primary" plain @click="$router.push('/study-plan')">{{ planWeek.plan ? '查看计划' : '创建计划' }}</el-button>
+      </div>
+    </div>
+
     <div class="flex gap" style="margin-bottom:14px">
       <div class="card" style="flex:1">
         <div class="between mb"><b>快捷入口</b></div>
@@ -235,6 +255,9 @@ const store = useUserStore();
 const s = reactive({ practiceSessions: 0, correctRate: 0, dueCount: 0, avgExamScore: 0, banks: 0, questions: 0, masteredCount: 0, uncertainCount: 0, uncertainDue: 0, recent: [] as any[] });
 const d = reactive({ domains: [] as any[], trend: [] as any[], totals: null as any });
 const caseSummary = reactive({ pendingReview: 0, byType: [] as Array<{ name: string; count: number }> });
+// P07 学习计划周摘要：加载失败保持未加载态（整卡隐藏），不阻塞仪表盘
+const planWeek = reactive<{ loaded: boolean; plan: any; weekKey: string; total: number; done: number }>({ loaded: false, plan: null, weekKey: '', total: 0, done: 0 });
+const planWeekRate = computed(() => (planWeek.total ? Math.round((planWeek.done / planWeek.total) * 100) : 0));
 const bankCards = ref<any[]>([]);
 const cardsLoading = ref(true);
 const modeName = (m: string) => ({ random: '随机练习', sequential: '顺序练习', recite: '背题模式', wrong: '错题练习' }[m] || m);
@@ -264,6 +287,7 @@ async function load() {
   Object.assign(s, await api.get('/stats/dashboard', { params }));
   try { Object.assign(d, await api.get('/stats/domains', { params })); } catch { /* 知识域统计失败不阻塞仪表盘 */ }
   try { Object.assign(caseSummary, await api.get('/cases/mistakes/summary')); } catch { /* 案例统计失败不阻塞仪表盘 */ }
+  try { Object.assign(planWeek, await api.get('/study-plans/week-summary'), { loaded: true }); } catch { /* 学习计划摘要失败不阻塞仪表盘 */ }
 }
 
 function selectPost(post: string) {

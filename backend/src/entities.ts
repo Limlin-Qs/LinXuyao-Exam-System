@@ -470,4 +470,37 @@ export class StudyPost {
   @CreateDateColumn() createdAt: Date;
 }
 
-export const entities = [User, StudyPost, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, EssayQuestion, EssayRecord, DecisionCard, DecisionCardAttempt, UncertainMark, PointLog, BankUnlock, ScanJob, ScanJobItem];
+/* ============ 学习计划（P07） ============ */
+/** 学习计划：按周/月组织的备考计划，examDate 用作倒计时与进度基线 */
+@Entity('study_plans')
+export class StudyPlan {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() userId: number;
+  @Column({ length: 100 }) title: string;
+  @Column({ length: 50, default: '' }) subject: string;
+  @Column({ type: 'date', nullable: true }) examDate: string; // YYYY-MM-DD
+  @Column({ length: 16, default: 'active' }) status: string; // active | archived
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+/** 计划任务：weekKey 为 ISO 周（如 2026-W49）；targetType/targetId 仅留作未来跳转，本期不联动 */
+@Entity('study_tasks')
+export class StudyTask {
+  @PrimaryGeneratedColumn() id: number;
+  @Index() @Column() planId: number;
+  @Index() @Column() userId: number;
+  @Column({ length: 200 }) title: string;
+  @Column({ length: 20, default: '' }) phase: string; // P1/P2/P3 或自由文本
+  @Index() @Column({ length: 10, default: '' }) weekKey: string; // 2026-W49
+  @Column({ length: 10, default: '' }) subjectArea: string; // 案例 | 论文 | 综合
+  @Column({ length: 16, default: 'none' }) targetType: string; // none | practice | review | essay | case | mock
+  @Column({ type: 'integer', nullable: true }) targetId: number;
+  @Column({ length: 10, default: 'todo' }) status: string; // todo | done | skipped
+  @Column({ type: 'datetime', nullable: true }) doneAt: Date;
+  @Column({ type: 'text', default: '' }) notes: string;
+  @CreateDateColumn() createdAt: Date;
+  @UpdateDateColumn() updatedAt: Date;
+}
+
+export const entities = [User, StudyPost, StudyPlan, StudyTask, QuestionBank, Question, QuestionStat, PracticeSession, PracticeAnswer, WrongQuestion, ReviewLog, Exam, ExamPaper, ExamRecord, AiConfig, AiJob, KbDocument, KbChunk, KbVector, CaseQuestion, CaseRecord, EssayQuestion, EssayRecord, DecisionCard, DecisionCardAttempt, UncertainMark, PointLog, BankUnlock, ScanJob, ScanJobItem];

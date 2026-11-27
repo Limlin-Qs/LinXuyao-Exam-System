@@ -45,6 +45,7 @@ const groups: { title: string; items: MenuItem[] }[] = [
   {
     title: '备考',
     items: [
+      { path: '/study-plan', title: '学习计划', icon: 'Calendar' },
       { path: '/practice', title: '智能练习', icon: 'EditPen' },
       { path: '/cards', title: '决策训练', icon: 'Postcard' },
       { path: '/exams', title: '模拟考试', icon: 'Timer' },

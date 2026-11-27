@@ -20,6 +20,7 @@ import { PointsModule } from './points';
 import { ScanModule } from './scan';
 import { UncertainModule } from './uncertain';
 import { StudyPostsModule } from './study-posts';
+import { StudyPlanModule } from './study-plan';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { StudyPostsModule } from './study-posts';
     ScanModule,
     UncertainModule,
     StudyPostsModule,
+    StudyPlanModule,
   ],
 })
 export class AppModule {}

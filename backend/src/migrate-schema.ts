@@ -4,6 +4,7 @@ import { dirname } from 'path';
 import { DataSource } from 'typeorm';
 import { CreateStudyPosts20261110140000 } from './migrations/20261110140000-CreateStudyPosts';
 import { AssignArchitectSpecialSubjects20261110150000 } from './migrations/20261110150000-AssignArchitectSpecialSubjects';
+import { CreateStudyPlans20261127100000 } from './migrations/20261127100000-CreateStudyPlans';
 
 /** 本地 SQLite 结构与归属升级入口 */
 async function main() {
@@ -11,7 +12,7 @@ async function main() {
   mkdirSync(dirname(database), { recursive: true });
   const ds = new DataSource({
     type: 'better-sqlite3', database,
-    migrations: [CreateStudyPosts20261110140000, AssignArchitectSpecialSubjects20261110150000],
+    migrations: [CreateStudyPosts20261110140000, AssignArchitectSpecialSubjects20261110150000, CreateStudyPlans20261127100000],
   });
   await ds.initialize();
   try {

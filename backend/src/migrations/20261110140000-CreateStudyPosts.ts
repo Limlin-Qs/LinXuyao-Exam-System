@@ -1,4 +1,5 @@
 import { MigrationInterface, QueryRunner, Table, TableIndex } from 'typeorm';
+import { createIndexIfMissing } from './sqlite-index';
 
 /** 仅新增账号级备考岗位表；回滚只删除该表，不影响题库或学习历史 */
 export class CreateStudyPosts20261110140000 implements MigrationInterface {
@@ -14,7 +15,8 @@ export class CreateStudyPosts20261110140000 implements MigrationInterface {
         { name: 'createdAt', type: 'datetime', default: "datetime('now')" },
       ],
     }), true);
-    await queryRunner.createIndex('study_posts', new TableIndex({
+    // 开发库可能已由 synchronize 建表并建好同名索引，存在则跳过
+    await createIndexIfMissing(queryRunner, 'study_posts', new TableIndex({
       name: 'IDX_study_posts_user_subject', columnNames: ['userId', 'subject'], isUnique: true,
     }));
   }

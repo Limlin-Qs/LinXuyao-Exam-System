@@ -471,11 +471,13 @@ export class StudyPost {
 }
 
 /* ============ 学习计划（P07） ============ */
-/** 学习计划：按周/月组织的备考计划，examDate 用作倒计时与进度基线 */
+/** 学习计划：按周/月组织的备考计划，examDate 用作倒计时与进度基线
+ *  索引用显式命名，与迁移 20261127100000 一致：synchronize 与迁移建出的是同一批索引，不会各建一套 */
 @Entity('study_plans')
+@Index('IDX_study_plans_userId', ['userId'])
 export class StudyPlan {
   @PrimaryGeneratedColumn() id: number;
-  @Index() @Column() userId: number;
+  @Column() userId: number;
   @Column({ length: 100 }) title: string;
   @Column({ length: 50, default: '' }) subject: string;
   @Column({ type: 'date', nullable: true }) examDate: string; // YYYY-MM-DD
@@ -486,13 +488,16 @@ export class StudyPlan {
 
 /** 计划任务：weekKey 为 ISO 周（如 2026-W49）；targetType/targetId 仅留作未来跳转，本期不联动 */
 @Entity('study_tasks')
+@Index('IDX_study_tasks_planId', ['planId'])
+@Index('IDX_study_tasks_userId', ['userId'])
+@Index('IDX_study_tasks_weekKey', ['weekKey'])
 export class StudyTask {
   @PrimaryGeneratedColumn() id: number;
-  @Index() @Column() planId: number;
-  @Index() @Column() userId: number;
+  @Column() planId: number;
+  @Column() userId: number;
   @Column({ length: 200 }) title: string;
   @Column({ length: 20, default: '' }) phase: string; // P1/P2/P3 或自由文本
-  @Index() @Column({ length: 10, default: '' }) weekKey: string; // 2026-W49
+  @Column({ length: 10, default: '' }) weekKey: string; // 2026-W49
   @Column({ length: 10, default: '' }) subjectArea: string; // 案例 | 论文 | 综合
   @Column({ length: 16, default: 'none' }) targetType: string; // none | practice | review | essay | case | mock
   @Column({ type: 'integer', nullable: true }) targetId: number;

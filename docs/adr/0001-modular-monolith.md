@@ -3,7 +3,7 @@
 | 项 | 值 |
 |---|---|
 | 状态 | Accepted |
-| 日期 | 2026-09-01（2026-09-02 复核） |
+| 日期 | 2026-09-01（2026-09-02 复核；2026-12-09 核对实施说明） |
 | 适用范围 | 后端整体架构、模块组织方式 |
 
 ## 背景
@@ -41,14 +41,19 @@
 
 ## 实施说明
 
+> 2026-12-09 按当前代码核对，2026-12-14 更新测试基线；决策与升级条件未变。
+
 ### 当前状态（可由代码验证）
 
-- 后端模块集中在 `backend/src/*.ts`，共 13 个文件，每个模块 = Service + Controller + Module 的单文件组织。
-- `entities.ts` 包含全部 16 张表的实体定义；`common.ts` 目前同时包含鉴权、判分、复习调度、AI 客户端和热度计算，已经呈现“共享文件职责偏多”的风险，但尚未构成服务拆分理由。
-- 前端为 Vue 3 + Vite 单页应用，页面集中在 `frontend/src/views/`，共享状态在 `store.ts`，请求入口在 `api.ts`。
+- 后端模块仍集中在 `backend/src/*.ts`，共 21 个模块文件：17 个 Nest 模块（`app.module.ts` 注册 Auth、Access、Banks、Practice、Exams、Review、Stats、Ai、Kb、Cases、Essays、Cards、Points、Scan、Uncertain、StudyPosts、StudyPlan）加 `main.ts`、`app.module.ts`、`entities.ts`、`common.ts`，均为 Service + Controller + Module 的单文件组织。另有 11 个数据脚本和 25 个 Jest 测试文件（`*.spec.ts`，与模块同目录）。
+- `entities.ts` 包含全部 30 张表的实体定义。
+- 共享规则已开始按业务名拆出：题库访问权在 `access.ts`（`BankAccessService`），「拿不准」标记在 `uncertain.ts`（供练习、考试、案例、复习复用）。`common.ts`（约 250 行）仍同时包含鉴权、判分、复习调度、题池闸门、热度计算和 AI 客户端，“共享文件职责偏多”的风险仍成立。
+- 模块间依赖均为进程内调用：练习、考试、复习依赖 `uncertain.ts`，多数内容模块依赖 `access.ts`，`scan.ts` 依赖 `ai.ts` 的预审能力。
+- 前端为 Vue 3 + Vite 单页应用，页面在 `frontend/src/views/`（20 个文件），通用组件在 `frontend/src/components/`（表格包装、空状态、判分反馈、案例与论文工作区），共享状态在 `store.ts`，请求入口在 `api.ts`。
 - 当前无消息队列、无服务拆分、无独立向量数据库，与决策一致。
 
 ### 现状差距
 
 - 尚无监控指标采集（并发数、延迟、事件积压量），升级阈值目前只能作为参考，需要补建可观测性后再据此判断。
-- 模块文件目前仍可维护；后续应优先把 `common.ts` 中的鉴权、学习算法和 AI 适配器按业务名称拆开，而不是建立更大的通用工具文件。
+- `scan.ts`、`cases.ts`、`essays.ts` 均已超过 500 行，同时承担 HTTP、DTO、持久化和解析/评分逻辑，接近决策 3 所述“拆为目录”的触发条件；目前没有多人冲突或理解成本方面的实际证据，暂不机械拆分。
+- `common.ts` 中的鉴权、学习算法与 AI 适配器仍待按业务名称拆开，而不是继续堆叠。

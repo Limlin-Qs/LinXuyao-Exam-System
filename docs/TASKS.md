@@ -5,7 +5,7 @@
 > 考试窗口：2026-10-24 ～ 2026-10-27，具体批次以准考证为准  
 > 当前确认：已报名、已缴费  
 > 当前系统版本：v0.1 MVP  
-> 本计划最后更新：2026-10-20
+> 本计划最后更新：2026-12-14
 
 ## 1. 唯一目标
 
@@ -390,7 +390,7 @@ backlog → ready → in_progress → review → verified → done
 - 私域与闸门：作答记录按 userId 隔离（越权读写 404）；参考提纲默认隐藏，仅创建者/管理员 `full=true` 或提交后可见；真题（source=real-exam）未核实不得进正式训练池（复用 `common.isCaseExamPoolEligible`）。
 - 反馈口径：AI 反馈覆盖切题、结构、架构术语、项目真实性、方案取舍、效果量化六维 + 字数/用时建议，单独存 `aiFeedback` 并标注模型与生成时间，只点评不改写正文；已存在的 AI 点评不可覆盖。
 - 真题入库：`backend/src/import-real-exam-essays.ts`（`npm run import-real-exam-essays`，幂等，支持 `DRY=1` 预演）解析 2020–2025 下半年共 6 套 24 个论题，全部 `source=real-exam & verifiedAt=null`（待核实）。
-- 前端：`frontend/src/views/EssayWorkspace.vue`（套题列表 → 限时写作 → 自评/AI 点评 → 历史记录），路由 `/essay` 与侧边菜单「论文训练」。
+- 前端：`frontend/src/components/EssayWorkspace.vue`（套题列表 → 限时写作 → 自评/AI 点评 → 历史记录）；2026-11-10 起作为智能练习内的论文专项工作区进入，不再有独立路由与侧边菜单项。
 - 验证：后端 `npx jest` 96/96 通过（含 `essays.spec.ts` 10 项）；前后端 `npm run build` 通过；临时库端到端冒烟通过（登录→套题→开始→草稿→提交→提纲解锁→自评 60/75→核实闸门→demo 用户核实被拒 403）。
 
 #### 验收条件
@@ -688,9 +688,9 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
 ### TASK-021：调优批次1（扫描入库 / 拿不准标记 / 练习记录 / AI 补解析 / 积分激励）
 
 - 状态：`done`（代码 + 测试 + GUI 冒烟全部完成；剩余均为用户侧动作：真机扫描样本验收、有效 AI Key 实测补解析成功路径）
-- 优先级：P1（提示词指定批次：`docs/zcode-prompt-20261019-调优批次1.md`）
+- 优先级：P1（用户指定批次，原开发提示词 2026-10-19；提示词与设计稿已于 2026-12-09 清理，要点并入本条）
 - 目标版本：v0.3 维护版
-- 关联：TASK-018/019/020（真题入库链路）、`docs/zcode-design-20261019-调优批次1.md`（设计 + 实现记录）、ADR-0002（生产数据策略）、ADR-0003（所有权/私有）
+- 关联：TASK-018/019/020（真题入库链路）、ADR-0002（生产数据策略）、ADR-0003（所有权/私有；扫描件本地识别与兑换解锁读权见其实施进度补充）
 
 #### 范围
 
@@ -704,6 +704,12 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
 - 后端新模块：`access.ts`（共享题库读权含兑换解锁）、`points.ts`、`uncertain.ts`、`scan.ts`；`ai.ts` 补 `POST /ai/fill-analysis`；`banks.ts`/`practice.ts`/`exams.ts`/`cases.ts`/`review.ts`/`stats.ts`/`auth.ts` 增量接入。
 - 前端新页面：`ScanImport.vue`（双通道：pdfjs-dist + tesseract.js(chi_sim) 浏览器本地 OCR / 粘贴识别文本）、`LookBack.vue`（练习记录 + 待回看）、`Points.vue`；`utils/ocr.ts`；Questions/QuestionPlayer/Practice/Exams/CaseWorkspace/Banks/Dashboard/Layout/路由接入。
 - 新依赖（前端）：`pdfjs-dist` ^4.7.76 与 `tesseract.js` ^5.1.1，均 Apache-2.0；用途：PDF 逐页渲染与 OCR 识别；替代方案：服务端 OCR（需 canvas 原生绑定，部署复杂）、云 OCR API（扫描件外发违反私域约束），故用浏览器端本地识别，扫描件不出本机。
+
+#### 规则与幂等口径（原设计稿要点，2026-12-09 对照 `backend/src/points.ts` / `access.ts` 核对）
+
+- `POINT_RULES_V1`：题目过审（`verifiedAt` 由空落值）给上传者 `createdBy ?? bank.ownerId` **+1 分/题**；幂等键为 `point_logs (userId, refType='question-verify', refId=题id)`——**同一题终身只发一次**，取消核实不回扣、重新核实也不再发放；发放与 `verifiedAt` 落值同事务。
+- 兑换题库：事务内扣 `users.points` + 写 `bank_unlocks` + 写 `point_logs(refType='bank-exchange')`；`(userId, bankId)` 已存在即幂等返回已解锁；定价 ≤0、兑换自己的题库、余额不足均返回 400。解锁只授予读权，不授予写权。
+- `entitlement` 仅为 `refType` 占位枚举，未实现具体权益。
 
 #### 验证（2026-10-20）
 
@@ -731,7 +737,7 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
 ### TASK-022：调优批次2（反馈回显 / 待回看口径 / AI 配置收敛 / 题目管理排版 / 题目审核门）
 
 - 状态：`done`（代码 + 测试 + 真机验证完成；两处「先出方案等确认」因用户未回复，按推荐项执行并在下方标注，可低成本调整）
-- 优先级：P1（提示词指定批次：`docs/zcode-prompt-20261020-调优批次2.md`）
+- 优先级：P1（用户指定批次，原开发提示词 2026-10-20；提示词已于 2026-12-09 清理，要点已在本条）
 - 目标版本：v0.3 维护版
 - 关联：TASK-021（批次1 基础设施）、TASK-006（verifiedAt 闸门）、ADR-0003（发布闸门）
 
@@ -765,8 +771,8 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
 
 ### TASK-023：多考试线支持（我的考试切换 + 备考区按科目过滤）
 
-- 状态：`todo`（需求池，未排批）
-- 优先级：P1（多考试已成事实——系统现有软考架构师 + 智创研发评测两条线；但近期无第二场考试硬需求，攒批不单开）
+- 状态：`review`（最小批「我的考试切换器」2026-10-29 已交付并提交 `e87f4c9`，选择层级后续由 TASK-026 重构；代码与测试在位，GUI 验收无留存记录）
+- 优先级：P1（多考试已成事实——系统现有软考架构师 + 智创研发评测两条线；原计划攒批不单开，因当日需用「智创研发评测」线备考笔试而拆出最小批先行）
 - 来源：用户反馈（2026-10-29，题库科目分组上线后提出：「其他学习软件会在个人备考选择里看自己考试范围内的题，比如雅思、软考、公务员」）
 - 目标版本：v0.6+（考试线扩展版）
 
@@ -785,14 +791,49 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
 - 不迁移历史练习记录按考试线切分（历史记录仍全局可见）。
 - 明确不做：考试线权限、按考试线的付费/解锁。
 
+#### 前置批次：题库页按科目分组与筛选（2026-10-29 已上线，提交 `3221cdc`）
+
+纯前端，仅改 `Banks.vue`，后端接口与表结构零改动。
+
+- 列表按 `subject` 分组渲染，组头「科目名 · N 库 · M 题」（M 为组内全部题库题量求和）；组间按组内最新 `updatedAt` 倒序，组内沿用接口顺序；空科目归「未分类」恒排最后，没有空科目库时不出现该组。
+- 顶部「按科目筛选」下拉（选项由当前列表 subject 去重动态生成），与搜索框叠加生效。
+- 新建/编辑题库对话框的科目改为可选可输入的下拉（`filterable + allow-create + default-first-option`），避免手误造出「软考」「软考中级」这类重名变体。
+- 明确不做：不删演示库、不改任何库的 subject 数据值；不做科目管理页，不做按科目的权限/组卷逻辑。
+
+#### 最小批交付：我的考试切换器（2026-10-29，提交 `e87f4c9`；原开发提示词已于 2026-12-09 清理，要点并入本条）
+
+- 考试线固定三选一，硬编码于 `frontend/src/store.ts` 的 `EXAM_LINES` / `DEFAULT_EXAM`（线增减属低频事件，不做动态拉取；线名后经 TASK-026 调整，FDE 线现名「前线部署工程师（FDE）」）；`currentExam` 持久化到 localStorage（`lxy_current_exam`）。
+- 菜单项支持可选 `exams` 字段按线隐藏（`Layout.vue`，缺省=全线显示），原用于在非架构师线隐藏案例分析、论文训练。**现状**：TASK-026 已移除侧边栏切换器，考试线改由所选岗位派生，且案例分析对 FDE 线放开，当前没有菜单项声明 `exams`（机制保留，全部菜单全线显示）。
+- 案例分析 / 论文训练按线过滤：`GET /cases`、`GET /cases/records`、`GET /essays/sets` 支持可选 `subject`（缺省=全量）；记录表无 subject，用子查询回联案例题（案例已删除的历史记录在该线下不显示）。提交含 `cases.spec.ts` / `essays.spec.ts` 过滤用例。
+- 明确不做（按提示词）：不做「我的考试」管理页；练习/模拟考试/错题本/复习/回看不按线硬过滤（以题库为粒度，选题库时天然分线）；不改案例闸门与评分逻辑；不做移动端与多用户并行备考计划。
+
+#### 需求要点去向（2026-12-09 梳理）
+
+| 要点 | 去向 |
+|---|---|
+| 1 「我的考试」概念 | 最小批落地；TASK-026 将选择层级上提为岗位，考试线随岗位派生 |
+| 2 备考区按考试过滤题源 | 未做硬过滤；TASK-026 改为练习/组卷按当前岗位预填题库 |
+| 3 案例分析/论文 subject 数据与过滤 | 过滤已落地；FDE 主观题入库见 `import-fde-subjective.ts`（重复执行注意事项见 TASK-026） |
+| 4 新线无主观题时隐藏空模块 | `exams` 字段机制可用；FDE 主观题现由案例分析模块承载，故当前全线显示 |
+| 5 主观题承载方案 | FDE 卷简答 + 案例放入案例分析模块（同上） |
+| 6 与科目分组的衔接 | 前置批次已上线（见上） |
+
 
 ### TASK-024：格调升级批1——表格交互三件套+空状态（排序/最大值高亮/长表折叠）
 
-- 状态：`todo`（提示词已出：`docs/zcode-prompt-20261029-表格交互三件套.md`，排队在「我的考试切换器」批之后）
+- 状态：`review`（2026-10-30 已交付并提交 `ba07777`；组件与接入页面经 2026-12-09 代码核对在位，排序/高亮/折叠的 GUI 交互验收无留存记录。原开发提示词已于 2026-12-09 清理，要点并入下方交付）
 - 优先级：P1（体验批，不阻塞使用）
 - 来源：对标学习（fault-diagnosis-app 产品感 / 北城院原型交互规范，2026-10-29）
 - 范围：DataTable.vue 包装组件（三态排序/最大值高亮/长表折叠）、5 页接入、6 处空状态、2 处骨架屏；纯前端零后端。
 - 明确不做：换肤/设计token（归 TASK-025）、ECharts（学习总览图表化另立批）、移动端。
+
+#### 交付（2026-10-30，提交 `ba07777`）
+
+- `components/DataTable.vue`：对 `el-table` 的薄包装（props/slots/事件透传）。① 数值列**三态排序**「降 → 升 → 原序」，列写 `sortable="custom"`，排序由组件接管，原序=恢复传入 data 的原引用；② `highlightCols` 声明的数值列对**当前展示数据**求最大值，命中单元格加 `.dt-cell-max`（金色底 + 描边 + 加粗，色值为 CSS 变量，供 TASK-025 换肤），筛选后重算；③ **长表折叠**：行数 > `foldThreshold`（默认 12）折叠到约 8 行高度 + 底部渐隐遮罩 +「展开全部 N 行 / 收起」，手动展开后本次会话不再自动折叠。
+- 接入 5 页：`ReviewQueue.vue`、`Points.vue`、`Exams.vue`、`LookBack.vue`、`Questions.vue`（只换 `<el-table>` 为 `<DataTable>` + 列声明，不动业务逻辑与数据流）；其余页面未接入，保持原生 `el-table`。
+- `components/EmptyState.vue` 统一空状态（图标 + 情境化文案 + 可选主操作按钮）。首批 6 处文案：题库管理「暂无题库」→ 新建题库、审核队列「暂无待审核题目」、错题本「还没有错题」→ 去练习、回看记录「暂无回看记录」→ 去练习、积分流水「暂无积分记录」、搜索无结果「没有匹配的结果，换个关键词试试」；之后新增页面（Dashboard、StudyPlan）沿用该组件。
+- 骨架屏试点 2 处：`Questions.vue` 题目列表、`ReviewQueue.vue` 审核队列改用 `el-skeleton`，其余页面保持 `v-loading`。
+- 明确不做（按提示词）：不换 UI 框架、不做全站换肤/设计 token（TASK-025）、不做 ECharts、不做移动端适配/虚拟滚动/列宽拖拽/导出；零后端改动。
 
 ### TASK-025：格调升级批2——状态矩阵补全+设计token统一
 
@@ -820,6 +861,55 @@ npm run backup -- --check <备份文件路径>   # 校验完整性/Key 脱敏/�
   FDE 数据矫正：bank9 name/subject 对调（name=智创研发评测、subject=前线部署工程师（FDE）），case_questions 2 题 subject 同步，
   `EXAM_LINES` 与菜单中的「智创研发评测」更名「前线部署工程师（FDE）」。注意：历史脚本 import-fde-subjective.ts 仍写旧 subject，重复执行会按新 subject 重复插入，勿再跑（如需重导入先改脚本 SUBJECT 常量）。
 
+### TASK-027：批次A——侧边栏菜单分组 / 上传口限制提示 / 扫描入库预期文案（O-003 / O-002 / O-005①）
+
+- 状态：`review`（2026-10-21 三个提交已落地：`8f30c06` / `b511737` / `96487fa`；文案与分组结构经 2026-12-09 代码核对在位，三种屏宽的 GUI 实测无留存记录）
+- 优先级：P1（`OPTIMIZATION_LOG.md` O-002 / O-003 / O-005① 冻结批次；原开发提示词已于 2026-12-09 清理，要点并入本条）
+- 目标版本：v0.3 维护版（纯前端体验批，不改后端、数据模型与识别/判分算法）
+
+#### 交付内容
+
+1. **O-003 菜单分组**（`Layout.vue` / `style.css`）：侧边栏由平铺改为「备考 / 题库资产 / 数据与设置」三组折叠；分组标题可折叠/展开，状态存 localStorage（`menuCollapsed`），默认全部展开；管理员专属项（题目审核）仍按角色过滤，仅位置进组。分组内菜单项后续有增减，以 `Layout.vue` 现状为准。
+2. **O-002 上传口限制提示**（常驻小字）：`ScanImport.vue`——支持 PDF/图片（扫描件），建议单文件 ≤50MB、超大卷拆分后分次上传，灰度/黑白扫描件识别质量差；`KnowledgeBase.vue`——支持 txt/md/csv/json/pdf/docx、单文件 ≤20MB，PDF 须为文本型（扫描/图片型走「扫描入库」）。
+3. **O-005① 扫描入库预期文案**：`ScanImport.vue` 顶部提示写明「辅助录入、识别能力有限、结果仅作草稿、逐条校对后确认入库」的降级定位。
+
+#### 明确不做（按提示词）
+
+- O-005②（识别层接视觉大模型）、O-005③（藏入口）留待另议；O-004 考试类别体系（数据模型级）。
+- 不改后端接口、数据表、识别算法与判分/复习算法；不重构页面、不换 UI 库、不动端口与代理配置。
+
+
+### TASK-028：结构迁移入口修复（`npm run migrate:schema` 在 synchronize 建表的库上失败）
+
+- 状态：`done`（2026-12-14）
+- 优先级：P1
+- 来源：对齐文档时发现学习计划迁移漏登记到 `migrate-schema.ts`（2026-12-09 补登记）；运行环境恢复后在真实库副本上实跑，暴露出入口本身在 synchronize 建表的库上一开始就失败。
+- 关联：TASK-026（`CreateStudyPosts` 迁移）、学习计划模块（`CreateStudyPlans` 迁移，2026-11-27 提交 `0851ca7`）、ADR-0002
+
+#### 问题
+
+1. `migrate-schema.ts` 的迁移列表漏登记 `CreateStudyPlans20261127100000`。
+2. 开发库一直靠 `synchronize: true` 建表，表与同名索引早已存在；`CreateStudyPosts` 迁移直接 `createIndex`，在真实库上报 `index IDX_study_posts_user_subject already exists`，整个入口失败（真实库中没有 `migrations` 表，说明此前未成功执行过）。
+3. 学习计划实体用匿名 `@Index()`，synchronize 生成的索引名与迁移里的不同，在「先启动后端、再跑迁移」的库上会多出一套重复索引；迁移里 `study_tasks.notes` 为可空，与实体 `default ''` 不一致。
+
+#### 修复
+
+- 两个迁移的建索引改为「不存在才创建」：`migrations/sqlite-index.ts` 的 `createIndexIfMissing`（查 `sqlite_master` 判断；当前 TypeORM 版本的 SQLite QueryRunner 没有 `hasIndex`）。
+- `StudyPlan` / `StudyTask` 的索引改为与迁移同名的显式命名。
+- 迁移中 `study_tasks.notes` 改为 `default ''`，与实体一致。
+- `migrate-schema.ts` 登记第三个迁移。
+
+#### 验证（2026-12-14）
+
+- 新增 `migrations.spec.ts`（文件库，3 项）：空库、synchronize 预建库、仅有 `study_posts` 的存量库三种时序，迁移全部执行、重复执行无新增、具名索引无重复。临时去掉存在性判断后用例转红（报 `already exists`，与真实库现象一致）。
+- 真实库副本实测（真实库未改动）：① 副本直接运行 `npm run migrate:schema` → 三个迁移执行，二次运行提示已是最新；② 另一份副本先启动后端（synchronize 建表）再运行迁移 → 同样全部执行，索引无重复，未登录访问学习计划接口返回 401。
+- 后端 `npm run build` 通过；Jest **25 套件 / 197 用例全过**。
+- 归属迁移 `AssignArchitectSpecialSubjects` 在真实库当前数据上影响 0 行。
+
+#### 说明
+
+- 真实库本身没有 `migrations` 表；2026-12-14 首次启动后端时，学习计划两张表与 4 个同名索引已由 synchronize 自动建出（空表，原有数据行数不变）。不运行迁移脚本也不影响开发使用。
+- 未做：前端无改动，未重跑前端构建（最近一次通过为 2026-12-09）；迁移链路测试只覆盖 SQLite。
 
 ## 9. 考试前明确不做
 
